@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const [previous = 'v0.1.2.2', directory] = process.argv.slice(2);
+const [previous = 'v0.1.2.2.1', directory] = process.argv.slice(2);
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const source = execFileSync('git', ['show', `${previous}:desktop/updater.ts`], { cwd: root, encoding: 'utf8' });
 const file = path.join(root, '.build', 'desktop', `.update-compat-${crypto.randomUUID()}.mjs`);

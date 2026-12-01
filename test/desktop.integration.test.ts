@@ -1255,44 +1255,29 @@ test('zero quota uses an outlined warning icon; Go, plan tiers, purchased credit
   await page.screenshot({ path: path.join(project, '.desktop-test', 'sidebar-zero-quota-0.5.17-zh-dark.png'), animations: 'disabled' });
 });
 
-test('Claude quota refresh shows progress, success and failures while Codex keeps one reset-card button', { skip: !enabled, timeout: 45000 }, async t => {
+test('Claude subscriptions have no circular-arrow control while Codex keeps one reset-card button', { skip: !enabled, timeout: 45000 }, async t => {
   const { app, page } = await launch(t);
   await app.evaluate(({ ipcMain, BrowserWindow, powerMonitor }) => {
     powerMonitor.emit('lock-screen');
     const state = { client: 'claude', running: true, active: 'personal', providers: [{ alias: 'personal', type: 'account', active: true,
-      usage: { status: 'ready', data: { plan: 'plus', fiveHour: { remaining: 75 }, weekly: { remaining: 40 }, credits: 0 } } }],
+      usage: { status: 'ready', data: { plan: 'pro', fiveHour: { remaining: 75 }, weekly: { remaining: 40 }, credits: 0 } } }],
       language: 'en', theme: 'light', dark: false, version: '0.1.2', update: { phase: 'idle' } };
-    globalThis.quotaCalls = 0; globalThis.quotaState = state;
+    globalThis.quotaState = state;
     ipcMain.removeHandler('fluid:call');
     ipcMain.handle('fluid:call', (_event, action) => {
-      if (action === 'refresh-usage') {
-        globalThis.quotaCalls++;
-        return new Promise((resolve, reject) => { globalThis.finishQuota = fail => fail ? reject(new Error('Unable to refresh quota. Check the connection and account permissions, then retry.')) : resolve(state); });
-      }
       if (action === 'reset-cards') return { availableCount: 1, credits: [{ id: 'card', title: 'Full reset', resetType: 'codexRateLimits', status: 'available', expiresAt: null, expiryKnown: true }] };
       return state;
     });
     BrowserWindow.getAllWindows()[0].webContents.send('fluid:changed', state);
   });
   const refresh = page.locator('[data-alias="personal"] .refresh-quota'), reset = page.locator('[data-alias="personal"] .reset-quota');
-  await refresh.waitFor();
-  assert.equal(await refresh.locator('use').getAttribute('href'), 'assets/ui.svg#refresh');
+  await page.locator('[data-alias="personal"] .identity small').filter({ hasText: 'Claude Pro' }).waitFor();
+  assert.equal(await refresh.count(), 0);
   assert.equal(await reset.count(), 0);
-  await refresh.click();
-  await page.locator('.refresh-quota.loading[aria-busy="true"]').waitFor();
-  assert.equal(await refresh.isDisabled(), true);
-  await refresh.evaluate(button => button.click());
-  assert.equal(await app.evaluate(() => globalThis.quotaCalls), 1);
-  await app.evaluate(() => globalThis.finishQuota(false));
-  await page.locator('.refresh-quota[aria-label="Quota refreshed"]').waitFor();
-  assert.equal(await refresh.locator('use').getAttribute('href'), 'assets/ui.svg#check');
-  assert.equal(await refresh.isDisabled(), false);
-  await refresh.click(); await page.locator('.refresh-quota.loading').waitFor();
-  await app.evaluate(() => globalThis.finishQuota(true));
-  await page.locator('#error').filter({ hasText: 'Unable to refresh quota' }).waitFor();
-  assert.equal(await refresh.isDisabled(), false); assert.equal(await refresh.getAttribute('aria-busy'), 'false');
+  assert.equal(await page.locator('[data-alias="personal"] .quota-segment').count(), 2);
   await app.evaluate(({ BrowserWindow }) => { globalThis.quotaState.client = 'codex'; BrowserWindow.getAllWindows()[0].webContents.send('fluid:changed', globalThis.quotaState); });
   await reset.waitFor();
+  assert.equal(await reset.count(), 1);
   assert.equal(await refresh.count(), 0);
   assert.equal(await reset.locator('use').getAttribute('href'), 'assets/ui.svg#refresh');
   assert.equal(await reset.getAttribute('aria-label'), 'Reset cards');
@@ -1320,13 +1305,12 @@ test('Claude account rows display Free, Pro, Max and Ultra while missing plans s
   }
   await page.locator('[data-alias="unknown"] .identity small').filter({ hasText: 'Claude · Plan unknown' }).waitFor();
   assert.equal(await page.locator('.quota').count(), 5);
-  assert.equal(await page.locator('.refresh-quota').count(), 5);
+  assert.equal(await page.locator('.refresh-quota').count(), 0);
   assert.equal(await page.locator('.quota-center, .quota-exhausted-mark, .reset-quota').count(), 0);
   assert.equal(await page.locator('#reset-dialog').isVisible(), false);
   assert.equal(await page.locator('[data-alias="pro"] .quota-segment').count(), 2);
   assert.match(await page.locator('[data-alias="pro"] .quota-segment').first().getAttribute('aria-label'), /75% remaining/);
   assert.equal(await page.locator('#claude-desktop-hint').count(), 0);
-  await page.locator('[data-alias="pro"] .refresh-quota').click();
   await page.screenshot({ path: path.join(project, '.desktop-test', 'claude-plans-en-light.png'), animations: 'disabled' });
   await page.click('#language-button'); await page.click('[data-language="zh-CN"]'); await providersPage(page);
   await page.click('#theme-button'); await page.click('[data-theme="dark"]'); await providersPage(page);

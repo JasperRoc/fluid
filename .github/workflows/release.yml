@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  UPDATE_COMPATIBILITY_BASELINE: v0.1.2.2
+  UPDATE_COMPATIBILITY_BASELINE: v0.1.2.2.1
 
 jobs:
   build:
