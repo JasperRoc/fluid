@@ -46,6 +46,10 @@ The release workflow runs only on version tags or manual dispatch. It checks fiv
 
 Four-component development versions such as `0.1.2.1` use `0.1.2+1` in Cargo and Tauri, which require SemVer. The public version, runtime version and release asset names retain `0.1.2.1`; the build script maps the native package metadata accordingly. Versions through v0.1.2 cannot detect four-component releases and require a manual download for this transition.
 
+Public version comparison supports any number of numeric components, treats absent trailing components as zero, orders prerelease identifiers numerically or lexically, and ignores build metadata for precedence. Packaging uses the same parser and maps extra components to native SemVer build metadata. Runtime versions are read from `package.json`, not reconstructed from that mapping. Native installer formats still impose their own platform limits.
+
+Before publishing, `scripts/verify-update-path.ts` executes the updater source shipped in the supported previous release against the new tag and package metadata. v0.1.2.2 uses v0.1.2.1 as this compatibility baseline; move the baseline deliberately when an older updater needs a migration. Passing current updater tests alone does not prove that an installed client can discover a release.
+
 ## macOS signing
 
 Ad hoc previews require first-launch approval. For trusted public distribution, configure GitHub secrets:

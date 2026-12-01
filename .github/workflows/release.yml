@@ -12,6 +12,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UPDATE_COMPATIBILITY_BASELINE: v0.1.2.1
+
 jobs:
   build:
     timeout-minutes: 25
@@ -50,6 +53,13 @@ jobs:
           rustup default 1.100.0
       - run: npm ci
       - run: npm run check
+      - name: Check update discovery from the previous shipped updater
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          npm run build
+          git fetch --depth=1 origin tag "$UPDATE_COMPATIBILITY_BASELINE"
+          node scripts/verify-update-path.ts "$UPDATE_COMPATIBILITY_BASELINE"
       - name: Run TypeScript regression tests
         if: matrix.platform != 'win'
         run: npm test -- --test-concurrency=4
@@ -147,11 +157,23 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
       - uses: actions/download-artifact@v7
         with:
           pattern: fluid-*
           merge-multiple: true
           path: assets
+      - name: Verify update discovery against the actual release assets
+        shell: bash
+        run: |
+          npm run build
+          git fetch --depth=1 origin tag "$UPDATE_COMPATIBILITY_BASELINE"
+          version="$(node -p 'require("./package.json").version')"
+          node scripts/verify-update-path.ts "$UPDATE_COMPATIBILITY_BASELINE" "assets/native-$version"
       - name: Publish verified packages
         shell: bash
         env:

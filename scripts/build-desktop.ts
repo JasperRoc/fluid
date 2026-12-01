@@ -3,8 +3,9 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { nativeVersion as toNativeVersion } from '../src/version.ts';
 const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const nativeVersion = version.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1+$2');
+const nativeVersion = toNativeVersion(version);
 
 const root = path.resolve(__dirname, '..');
 const crate = path.join(root, 'rust', 'desktop');
@@ -17,7 +18,7 @@ const target = targets[host]?.[arch];
 if (!target || process.platform !== host) throw new Error('Build on macOS for macOS, or on Windows x64 for Windows.');
 if (JSON.parse(fs.readFileSync(path.join(crate, 'tauri.conf.json'), 'utf8')).version !== nativeVersion ||
     !fs.readFileSync(path.join(crate, 'Cargo.toml'), 'utf8').includes(`version = "${nativeVersion}"`)) {
-  throw new Error('The npm, Rust and Tauri versions must match after normalizing a fourth component to build metadata.');
+  throw new Error('The npm, Rust and Tauri versions must match after normalizing the public version to SemVer.');
 }
 
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options });

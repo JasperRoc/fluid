@@ -23,13 +23,31 @@ test('four-component development releases sort numerically and keep architecture
  assert.equal(compareVersions('0.1.2.0','0.1.2'),0);
  assert.equal(compareVersions('v0.1.2.1','0.1.2.1-beta.2'),1);
  assert.equal(compareVersions('0.1.2.1-beta.10','0.1.2.1-beta.2'),1);
- assert.throws(()=>compareVersions('0.1.2.1.1','0.1.2'),/Invalid release version/);
+ assert.equal(compareVersions('0.1.2.1.1','0.1.2'),1);
  for(const [platform,arch,suffix] of [['darwin','arm64','mac-arm64.zip'],['darwin','x64','mac-x64.zip'],['win32','x64','win-x64.exe']]) {
   const patch={...release('0.1.2.1',suffix),prerelease:true};
   assert.equal(selectRelease([release('0.1.2',suffix),patch],'0.1.2',platform,arch).version,'0.1.2.1');
   assert.equal(selectRelease([patch],'0.1.2.1',platform,arch),null);
   assert.equal(selectRelease([patch,release('0.1.2.2',suffix),release('0.1.3',suffix)],'0.1.2.1',platform,arch).version,'0.1.3');
  }
+});
+test('checking updates accepts future component counts and ignores malformed release records', async t => {
+ const invalid=release('0.1.2.2..1'), draft={...release('999.0.0'),draft:true};
+ const candidates=[null,{},invalid,draft,release('0.1.2.2.1+build.10'),release('0.1.2.2.1-rc.2'),release('0.1.2.2')];
+ const updater=new DesktopUpdater({root:temporary(t),current:'0.1.2.1',platform:'darwin',arch:'arm64',fetchImpl:async()=>Response.json(candidates)});
+ assert.equal((await updater.check()).version,'0.1.2.2.1+build.10');
+ assert.equal(updater.snapshot().phase,'available');
+ assert.equal(selectRelease([release('0.1.2.2.1-rc.10')],'0.1.2.2.1','darwin','arm64'),null);
+ assert.equal(selectRelease([release('0.1.2.2+build.10')],'0.1.2.2+build.9','darwin','arm64'),null);
+});
+test('v0.1.2.1 downloads and verifies the v0.1.2.2 patch without installing', async t => {
+ const updater=new DesktopUpdater({root:temporary(t),current:'0.1.2.1',platform:'win32',arch:'x64',fetchImpl:async url=>
+  url.includes('api.github.com') ? Response.json([release('0.1.2.2','win-x64.exe')]) : new Response('abc')});
+ assert.equal((await updater.check()).version,'0.1.2.2');
+ await updater.download();
+ assert.equal(updater.snapshot().phase,'ready');
+ assert.equal(fs.readFileSync(await updater.verifiedWindowsInstaller(),'utf8'),'abc');
+ assert.equal(updater.takeNativeUpdate().version,'0.1.2.2');
 });
 test('a corrupt, truncated or oversized download never becomes an installable package',async t=>{
  const folder=temporary(t),dest=path.join(folder,'update.zip'),asset={size:3,sha256:digest('abc')};
