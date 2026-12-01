@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const nativeVersion = version.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1+$2');
 
 const root = path.resolve(__dirname, '..');
 const crate = path.join(root, 'rust', 'desktop');
@@ -14,9 +15,9 @@ const targets = { darwin: { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-da
 const host = { mac: 'darwin', win: 'win32' }[platform];
 const target = targets[host]?.[arch];
 if (!target || process.platform !== host) throw new Error('Build on macOS for macOS, or on Windows x64 for Windows.');
-if (JSON.parse(fs.readFileSync(path.join(crate, 'tauri.conf.json'), 'utf8')).version !== version ||
-    !fs.readFileSync(path.join(crate, 'Cargo.toml'), 'utf8').includes(`version = "${version}"`)) {
-  throw new Error('The npm, Rust and Tauri versions must match.');
+if (JSON.parse(fs.readFileSync(path.join(crate, 'tauri.conf.json'), 'utf8')).version !== nativeVersion ||
+    !fs.readFileSync(path.join(crate, 'Cargo.toml'), 'utf8').includes(`version = "${nativeVersion}"`)) {
+  throw new Error('The npm, Rust and Tauri versions must match after normalizing a fourth component to build metadata.');
 }
 
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options });
@@ -33,7 +34,13 @@ if (signedMac) {
   run('/usr/bin/codesign', ['--force', '--options', 'runtime', '--timestamp', '--entitlements',
     path.join(crate, 'node.entitlements.plist'), '--sign', signingIdentity, path.join(root, '.build', 'worker', 'node')]);
 }
-const macConfig = platform === 'mac' ? ['--config', JSON.stringify({ bundle: { macOS: { signingIdentity } } })] : [];
+const macOS: { signingIdentity: string; infoPlist?: string; bundleVersion?: string } = { signingIdentity };
+if (platform === 'mac' && version !== nativeVersion) {
+  macOS.infoPlist = path.join(root, '.build', 'release-Info.plist'); macOS.bundleVersion = version;
+  const plist = fs.readFileSync(path.join(crate, 'Info.plist'), 'utf8');
+  fs.writeFileSync(macOS.infoPlist, plist.replace('</dict>', `<key>CFBundleShortVersionString</key><string>${version}</string></dict>`));
+}
+const macConfig = platform === 'mac' ? ['--config', JSON.stringify({ bundle: { macOS } })] : [];
 const cargoTarget = path.join(crate, 'target');
 const signingEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => !key.startsWith('APPLE_') || value?.trim()));
 const bundleOptions = { cwd: crate, env: { ...signingEnvironment, ...(platform === 'mac' ? { APPLE_SIGNING_IDENTITY: signingIdentity } : {}), CARGO_TARGET_DIR: cargoTarget } };
@@ -54,7 +61,7 @@ const destination = path.join(root, 'dist', `native-${version}`);
 fs.mkdirSync(destination, { recursive: true });
 function copyBundle(kind, extension) {
   const folder = path.join(bundles, kind);
-  const file = fs.readdirSync(folder).find(name => name.startsWith(`fluid_${version}_`) && name.endsWith(extension));
+  const file = fs.readdirSync(folder).find(name => name.startsWith(`fluid_${nativeVersion}_`) && name.endsWith(extension));
   if (!file) throw new Error(`Missing native release bundle for ${target}.`);
   fs.copyFileSync(path.join(folder, file), path.join(destination, `fluid-${version}-${platform}-${arch}${extension}`));
 }

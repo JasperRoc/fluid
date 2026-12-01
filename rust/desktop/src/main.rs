@@ -17,7 +17,7 @@ mod worker;
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("fluid {}", env!("CARGO_PKG_VERSION"));
+        println!("fluid {}", env!("FLUID_RELEASE_VERSION"));
         return;
     }
     #[cfg(unix)]

@@ -24,7 +24,7 @@ interface UpdateOptions {
 const repository = 'https://github.com/JasperRoc/fluid';
 const execute = promisify(execFile);
 const api = 'https://api.github.com/repos/JasperRoc/fluid/releases?per_page=20';
-const versionPattern = /^(?:v)?(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9.-]+))?$/;
+const versionPattern = /^(?:v)?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([a-zA-Z0-9.-]+))?$/;
 function updateError(error, action) {
   if (error instanceof TypeError || ['AbortError', 'TimeoutError'].includes(error.name) ||
       error.cause?.code || /net::ERR_|fetch failed|terminated/i.test(error.message)) {
@@ -36,9 +36,9 @@ function updateError(error, action) {
 export function compareVersions(a, b) {
   const left = a.match(versionPattern), right = b.match(versionPattern);
   if (!left || !right) throw new Error('Invalid release version.');
-  for (let n = 1; n <= 3; n++) { const diff = Number(left[n]) - Number(right[n]); if (diff) return Math.sign(diff); }
-  if (!left[4] || !right[4]) return left[4] ? -1 : right[4] ? 1 : 0;
-  return left[4].localeCompare(right[4], 'en', { numeric: true });
+  for (let n = 1; n <= 4; n++) { const diff = Number(left[n] || 0) - Number(right[n] || 0); if (diff) return Math.sign(diff); }
+  if (!left[5] || !right[5]) return left[5] ? -1 : right[5] ? 1 : 0;
+  return left[5].localeCompare(right[5], 'en', { numeric: true });
 }
 export function selectRelease(releases, current, platform, arch) {
   if (!Array.isArray(releases)) throw new Error('Invalid GitHub release response.');

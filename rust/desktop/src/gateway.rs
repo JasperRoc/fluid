@@ -271,7 +271,7 @@ impl Gateway {
     fn http_client(settings: &Value) -> Result<reqwest::Client> {
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("fluid/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("fluid/", env!("FLUID_RELEASE_VERSION")))
             .connect_timeout(Duration::from_secs(15))
             .pool_idle_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(3);

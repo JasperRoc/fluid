@@ -71,7 +71,7 @@ impl WorkerPaths {
             .env("SWITCH_HOME", &self.root)
             .env("SWITCH_PORT", self.port.to_string())
             .env("FLUID_RESOURCES", &self.resources)
-            .env("FLUID_VERSION", env!("CARGO_PKG_VERSION"))
+            .env("FLUID_VERSION", env!("FLUID_RELEASE_VERSION"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

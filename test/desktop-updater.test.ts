@@ -16,6 +16,21 @@ test('updates select a newer complete package for the current architecture, incl
  const invalid=release('1.0.0');invalid.assets[0].browser_download_url='https://evil.test/payload.zip';assert.throws(()=>selectRelease([invalid],'0.4.0','darwin','arm64'),/metadata/);
  const unsigned=release('1.0.0');delete unsigned.assets[0].digest;assert.throws(()=>selectRelease([unsigned],'0.4.0','darwin','arm64'),/metadata/);
 });
+test('four-component development releases sort numerically and keep architecture-specific update assets',()=>{
+ assert.equal(compareVersions('0.1.2.1','0.1.2'),1);
+ assert.equal(compareVersions('0.1.2.10','0.1.2.2'),1);
+ assert.equal(compareVersions('0.1.3','0.1.2.10'),1);
+ assert.equal(compareVersions('0.1.2.0','0.1.2'),0);
+ assert.equal(compareVersions('v0.1.2.1','0.1.2.1-beta.2'),1);
+ assert.equal(compareVersions('0.1.2.1-beta.10','0.1.2.1-beta.2'),1);
+ assert.throws(()=>compareVersions('0.1.2.1.1','0.1.2'),/Invalid release version/);
+ for(const [platform,arch,suffix] of [['darwin','arm64','mac-arm64.zip'],['darwin','x64','mac-x64.zip'],['win32','x64','win-x64.exe']]) {
+  const patch={...release('0.1.2.1',suffix),prerelease:true};
+  assert.equal(selectRelease([release('0.1.2',suffix),patch],'0.1.2',platform,arch).version,'0.1.2.1');
+  assert.equal(selectRelease([patch],'0.1.2.1',platform,arch),null);
+  assert.equal(selectRelease([patch,release('0.1.2.2',suffix),release('0.1.3',suffix)],'0.1.2.1',platform,arch).version,'0.1.3');
+ }
+});
 test('a corrupt, truncated or oversized download never becomes an installable package',async t=>{
  const folder=temporary(t),dest=path.join(folder,'update.zip'),asset={size:3,sha256:digest('abc')};
  for(const value of ['abd','ab','abcd']) {await assert.rejects(downloadVerified(new Response(value),dest,asset));assert.equal(fs.existsSync(dest),false);assert.equal(fs.existsSync(dest+'.part'),false);}

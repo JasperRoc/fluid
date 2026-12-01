@@ -1313,7 +1313,8 @@ test('Claude account rows display Free, Pro, Max and Ultra while missing plans s
   await page.locator('[data-alias="unknown"] .identity small').filter({ hasText: 'Claude · Plan unknown' }).waitFor();
   assert.equal(await page.locator('.quota').count(), 5);
   assert.equal(await page.locator('.refresh-quota').count(), 5);
-  assert.equal(await page.locator('.reset-quota').count(), 0);
+  assert.equal(await page.locator('.quota-center, .quota-exhausted-mark, .reset-quota').count(), 0);
+  assert.equal(await page.locator('#reset-dialog').isVisible(), false);
   assert.equal(await page.locator('[data-alias="pro"] .quota-segment').count(), 2);
   assert.match(await page.locator('[data-alias="pro"] .quota-segment').first().getAttribute('aria-label'), /75% remaining/);
   assert.equal(await page.locator('#claude-desktop-hint').count(), 0);

@@ -7,7 +7,7 @@ import { createWriteStream } from 'node:fs';
 const [version, arch, output] = process.argv.slice(2);
 
 async function main() {
-  if (!/^\d+\.\d+\.\d+$/.test(version) || !['x64', 'arm64'].includes(arch) || !output) throw new Error('Invalid Linux gateway version or architecture.');
+  if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version) || !['x64', 'arm64'].includes(arch) || !output) throw new Error('Invalid Linux gateway version or architecture.');
   const name = `fluid-${version}-linux-${arch}`;
   const options = { headers: { 'user-agent': 'fluid-installer', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) };
   const metadata = await fetch(`https://api.github.com/repos/JasperRoc/fluid/releases/tags/v${version}`, options);

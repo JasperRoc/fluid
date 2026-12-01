@@ -83,7 +83,7 @@ function quotaRing(data, tooltip) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('class', 'quota-ring');
   const plus = state.client === 'claude' ? !!data.fiveHour && !!data.weekly : data.plan === 'plus' || !!data.fiveHour && !!data.weekly && !['pro', 'prolite', 'promax'].includes(data.plan);
-  const depleted = !data.unlimited && data.credits === 0 && [data.fiveHour, data.weekly, data.monthly].some(window => window?.remaining === 0);
+  const depleted = state.client !== 'claude' && !data.unlimited && data.credits === 0 && [data.fiveHour, data.weekly, data.monthly].some(window => window?.remaining === 0);
   if (depleted) {
     svg.classList.add('depleted');
     const outline = document.createElementNS(svg.namespaceURI, 'circle');
@@ -116,9 +116,10 @@ function quotaRing(data, tooltip) {
     group.addEventListener('blur', () => { tooltip.hidden = true; });
     svg.append(group);
   }
+  if (state.client === 'claude') return svg;
   const center = document.createElementNS(svg.namespaceURI, 'g');
   const balance = data.unlimited ? '∞' : Number.isFinite(data.credits) ? new Intl.NumberFormat(language, { maximumFractionDigits: 3 }).format(data.credits) : null;
-  const creditDescription = state.client === 'claude' ? t('claudeQuotaHelp') : balance === null ? t('creditsNotProvided') : `${t('quotaCredits')}\n${balance}`;
+  const creditDescription = balance === null ? t('creditsNotProvided') : `${t('quotaCredits')}\n${balance}`;
   const description = depleted ? [t('quotaExhausted'), ...descriptions, creditDescription].join('\n') : creditDescription;
   center.setAttribute('class', 'quota-center'); center.setAttribute('tabindex', '0');
   center.setAttribute('role', 'img'); center.setAttribute('aria-label', description);

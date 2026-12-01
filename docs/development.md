@@ -44,6 +44,8 @@ Build on the target OS. Linux: `cargo build --release --locked --manifest-path r
 
 The release workflow runs only on version tags or manual dispatch. It checks five targets and publishes packages with SHA-256 hashes after all builds pass. It does not rebuild every main-branch push. Never publish artifacts from a different commit.
 
+Four-component development versions such as `0.1.2.1` use `0.1.2+1` in Cargo and Tauri, which require SemVer. The public version, runtime version and release asset names retain `0.1.2.1`; the build script maps the native package metadata accordingly. Versions through v0.1.2 cannot detect four-component releases and require a manual download for this transition.
+
 ## macOS signing
 
 Ad hoc previews require first-launch approval. For trusted public distribution, configure GitHub secrets:

@@ -29,7 +29,7 @@ use tauri::{
 
 const SETTINGS: &str = "settings";
 const TRAY: &str = "fluid";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("FLUID_RELEASE_VERSION");
 
 struct Desktop {
     root: PathBuf,

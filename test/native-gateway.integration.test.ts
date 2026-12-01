@@ -5,7 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { addProvider, editProvider, activate, init, readState, atomic } from '../src/store.js';
@@ -21,6 +21,10 @@ const serviceWorker = fileURLToPath(new URL('../src/service-worker.js', import.m
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const event = (type, details = {}) => 'event: ' + type + '\r\ndata: ' + JSON.stringify({ type, ...details }) + '\r\n\r\n';
 const answer = name => event('response.created') + event('response.output_text.delta', { delta: name }) + event('response.completed', { response: { output: [] } });
+
+test('native executable reports the public release version', { skip: !binary && !desktop }, () => {
+  assert.equal(execFileSync(binary || desktop, ['--version'], { encoding: 'utf8' }).trim(), `fluid ${version}`);
+});
 
 async function until(fn, label, timeout = 10000) {
   const deadline = Date.now() + timeout;
