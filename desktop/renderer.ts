@@ -32,6 +32,7 @@ let renderedState = '';
 let editingProvider: ProviderRow | null = null, settingsOpen = false;
 let lastReauth = '';
 const resetAttempts = new Map();
+const quotaRefreshes = new Map<string, 'loading' | 'done'>();
 const t = (key: string, values?: TranslationValues) => {
   const text = translate(language, state?.client === 'claude' && ['baseHint', 'subscriptionHelp', 'importHelp'].includes(key) ? 'claude_' + key : key, values);
   if (key === 'taskSync' || /^(context|codex|sync|extension|skill|mcp)/.test(key)) return text;
@@ -167,7 +168,7 @@ function animateProviders(before: ReadonlyMap<string, number>) {
   }
 }
 function renderProviders() {
-  const signature = JSON.stringify([language, state.client, state.providers]);
+  const signature = JSON.stringify([language, state.client, state.providers, [...quotaRefreshes]]);
   if (signature === renderedProviders || dragging) return;
   const before = providerPositions();
   renderedProviders = signature; $('provider-list').replaceChildren(); $('empty').hidden = !!state.providers.length;
@@ -192,12 +193,13 @@ function renderProviders() {
     identity.append(node('strong', provider.alias), detail); row.append(identity);
     if (provider.type === 'account' && provider.enabled !== false) {
       row.append(quotaDisplay(provider));
-      const refresh = button('', () => run('refresh-usage', provider.alias), 'icon-button refresh-quota'); refresh.append(icon('refresh'));
-      refresh.disabled = !!provider.usage?.refreshing;
-      refresh.title = t('refreshQuota'); refresh.setAttribute('aria-label', t('refreshQuota')); row.append(refresh);
+      const phase = quotaRefreshes.get(`${state.client}/${provider.alias}`), loading = phase === 'loading' || !!provider.usage?.refreshing;
+      const refresh = button('', () => refreshQuota(provider.alias), `icon-button refresh-quota${loading ? ' loading' : ''}`); refresh.append(icon(phase === 'done' ? 'check' : 'refresh'));
+      refresh.disabled = loading; refresh.setAttribute('aria-busy', String(loading));
+      refresh.title = t(loading ? 'quotaLoading' : phase === 'done' ? 'quotaRefreshed' : 'refreshQuota'); refresh.setAttribute('aria-label', refresh.title); row.append(refresh);
     }
     if (provider.type === 'account' && state.client !== 'claude' && provider.enabled !== false) {
-      const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('refresh'));
+      const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('reset-card'));
       reset.title = t('resetQuota'); reset.setAttribute('aria-label', t('resetQuota')); row.append(reset);
     }
     if (provider.needsLogin) row.append(button(t('signIn'), () => startLogin(provider.alias)));
@@ -218,6 +220,17 @@ function renderProviders() {
     $('provider-list').append(row);
   });
   animateProviders(before);
+}
+async function refreshQuota(alias: string) {
+  const key = `${state.client}/${alias}`;
+  if (quotaRefreshes.get(key) === 'loading') return;
+  quotaRefreshes.set(key, 'loading'); renderProviders();
+  try {
+    await run('refresh-usage', alias);
+    quotaRefreshes.set(key, 'done');
+    setTimeout(() => { if (quotaRefreshes.get(key) === 'done') { quotaRefreshes.delete(key); renderProviders(); } }, 2000);
+  } catch { quotaRefreshes.delete(key); }
+  renderProviders();
 }
 function renderResetCards() {
   if (!resetAlias) return;
@@ -294,9 +307,6 @@ function refresh(nextState?: DesktopSnapshot) {
     $('preferences-warning').hidden = !state.preferencesError;
     $('preferences-warning').textContent = state.preferencesError ? t('preferencesUnavailable', { code: state.preferencesError }) : '';
     $('native-images').hidden = !state.imageToolsBlocked;
-    const claudeHint = $('claude-desktop-hint');
-    claudeHint.hidden = state.client !== 'claude';
-    claudeHint.textContent = t('claudeDesktopGateway');
     if (state.error) showError(state.error);
     renderProviders(); syncUI.render(); extensions.render();
     renderLogin();

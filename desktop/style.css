@@ -106,6 +106,7 @@ button.icon-button svg {display:block;}
 .catalog-status.failed {color:#d35a68;}
 #models-refresh {display:inline-flex;align-items:center;gap:7px;white-space:nowrap;}
 #models-refresh.loading svg {animation:spin 1s linear infinite;}
+.refresh-quota.loading svg {animation:spin 1s linear infinite;}
 @keyframes spin {to{transform:rotate(360deg);}}
 .provider {background:var(--field);gap:10px;}
 .provider.active {background:var(--notice);border-color:color-mix(in srgb,AccentColor 35%,transparent);}

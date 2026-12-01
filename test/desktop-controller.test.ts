@@ -277,6 +277,10 @@ test('manual quota refresh queries the requested Claude account and rejects API 
   assert.equal(calls, first + 2);
   assert.equal(next.providers.find(provider => provider.alias === 'personal').usage.data.fiveHour.remaining, 100 - calls);
   await assert.rejects(controller.refreshUsage('api'), /subscription account/);
+  controller.claudeUsage.fetchImpl = async () => new Response('', { status: 403 });
+  await assert.rejects(controller.refreshUsage('personal'), /Unable to refresh quota/);
+  controller.claudeUsage.fetchImpl = async () => new Response('', { status: 401 });
+  await assert.rejects(controller.refreshUsage('personal'), /Sign in again/);
 });
 
 test('an invalid Claude login displays reauthentication instead of its cached subscription tier',t=>{

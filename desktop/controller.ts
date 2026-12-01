@@ -142,6 +142,8 @@ export class DesktopController {
     await usage.entries.get(alias)?.pending;
     usage.snapshot(state, alias);
     await usage.entries.get(alias)?.pending;
+    const status = usage.snapshot(state)[alias]?.status;
+    if (status !== 'ready') throw new Error(status === 'signin' ? 'Sign in again to refresh this account’s quota.' : 'Unable to refresh quota. Check the connection and account permissions, then retry.');
     return this.snapshot();
   }
   resetCards(alias) {
