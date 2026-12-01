@@ -315,6 +315,28 @@ test('native model union survives partial upstream capabilities and is readable 
   assert.deepEqual(cached.models[0].supported_reasoning_levels.map(level => level.effort), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 });
 
+test('native Claude catalogs survive restart and temporary discovery failures without inventing models', { skip: !binary || process.platform === 'win32', timeout: 30000 }, async t => {
+  const fixture = roots(t);
+  let app, unavailable = false;
+  t.after(async () => { await app?.close(); fixture.close(); });
+  const ids = ['claude-sonnet-test', 'deepseek-test'];
+  const upstream = await listener(t, (_req, res) => unavailable ? json(res, 503, {}) : json(res, 200, { data: ids.map(id => ({ id })) }));
+  addProvider('relay', { type: 'api', baseUrl: upstream, apiKey: 'private-key' }, fixture.claude);
+  const catalog = async () => {
+    const response = await app.call('/claude/v1/models', null, {}, fixture.claudeToken);
+    assert.equal(response.status, 200); return response.json();
+  };
+  app = await start(binary, fixture, ['--service']);
+  await until(async () => (await app.call('/health')).ok, 'Claude catalog startup');
+  assert.deepEqual((await catalog()).data.map(model => model.display_name), ids);
+  await app.close(); unavailable = true;
+  app = await start(binary, fixture, ['--service']);
+  await until(async () => (await app.call('/health')).ok, 'Claude catalog restart');
+  assert.deepEqual((await catalog()).data.map(model => model.display_name), ids);
+  editProvider('relay', { apiKey: 'changed-key' }, fixture.claude);
+  assert.equal((await app.call('/claude/v1/models', null, {}, fixture.claudeToken)).status, 503, 'changed credentials cannot reuse another identity’s catalog');
+});
+
 test('native gateway exposes Claude model unions and preserves explicit mappings and SSE semantics', { skip: !binary || process.platform === 'win32', timeout: 30000 }, async t => {
   const fixture = roots(t);
   let app;

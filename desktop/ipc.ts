@@ -42,6 +42,7 @@ interface Commands {
   'import-login': [string, MutationState];
   'existing-login': [undefined, Awaited<ReturnType<DesktopController['existingLogin']>>];
   models: [string, Awaited<ReturnType<DesktopController['models']>>];
+  'refresh-usage': [string, Awaited<ReturnType<DesktopController['refreshUsage']>>];
   'reset-cards': [string, Awaited<ReturnType<DesktopController['resetCards']>>];
   'consume-reset': [Parameters<DesktopController['consumeReset']>[0], Awaited<ReturnType<DesktopController['consumeReset']>>];
   start: [undefined, MutationState];

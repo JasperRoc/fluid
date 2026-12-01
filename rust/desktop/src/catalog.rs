@@ -163,14 +163,11 @@ impl Catalog {
                 let found = gateway.discover(provider, version, claude, incoming).await;
                 let known = found.is_ok() || provider.models().is_some();
                 if let Ok(models) = &found {
-                    if !claude {
-                        self.remember(gateway, &key, models).await;
-                    }
+                    self.remember(gateway, &key, models).await;
                 }
                 let mut live = match found {
                     Ok(models) => models,
-                    Err(_) if !claude => self.last_observed(gateway, &key).await,
-                    Err(_) => Vec::new(),
+                    Err(_) => self.last_observed(gateway, &key).await,
                 };
                 if let Some(models) = provider.models() {
                     live = models

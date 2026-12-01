@@ -11,6 +11,7 @@ import { claudeHome } from './claude-auth.js';
 import { claudeModelEnvironment } from './claude-models.js';
 import { SessionSync } from './task-sync.js';
 import { serveWorker } from './worker-transport.js';
+import { startClaudeSubscription, claudeSubscriptionsPending, closeClaudeSubscriptions } from './claude-subscription.js';
 
 const root = home(), claudeRoot = path.join(root, 'claude');
 const record = path.join(root, 'claude-session.json');
@@ -40,6 +41,7 @@ changed = serveWorker(async (action, payload) => {
     case 'service-stop': await taskSync.close(); restoreClaude(record); return;
     case 'installed-version': return installedCodexVersion();
     case 'codex-metadata': return codexModelMetadata(codexBinary, payload?.version);
+    case 'claude-subscription': return startClaudeSubscription(root, payload, changed);
     case 'auth-required': {
       if (Object.values(init(root).providers).some(provider => provider.accountHome === payload.accountHome))
         return reauth.prompt(payload);
@@ -48,7 +50,7 @@ changed = serveWorker(async (action, payload) => {
     default: throw new Error('Unsupported service action.');
   }
 }, {
-  retained: () => reauth.pending(),
-  close: async () => { reauth.close(); await taskSync.close(); },
-  parallel: new Set(['auth-required', 'installed-version', 'codex-metadata']),
+  retained: () => reauth.pending() || claudeSubscriptionsPending(),
+  close: async () => { closeClaudeSubscriptions(); reauth.close(); await taskSync.close(); },
+  parallel: new Set(['auth-required', 'installed-version', 'codex-metadata', 'claude-subscription']),
 });

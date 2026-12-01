@@ -81,7 +81,7 @@ function icon(name) { const svg=document.createElementNS('http://www.w3.org/2000
 function quotaRing(data, tooltip) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('class', 'quota-ring');
-  const plus = data.plan === 'plus' || !!data.fiveHour && !!data.weekly && !['pro', 'prolite', 'promax'].includes(data.plan);
+  const plus = state.client === 'claude' ? !!data.fiveHour && !!data.weekly : data.plan === 'plus' || !!data.fiveHour && !!data.weekly && !['pro', 'prolite', 'promax'].includes(data.plan);
   const depleted = !data.unlimited && data.credits === 0 && [data.fiveHour, data.weekly, data.monthly].some(window => window?.remaining === 0);
   if (depleted) {
     svg.classList.add('depleted');
@@ -117,7 +117,7 @@ function quotaRing(data, tooltip) {
   }
   const center = document.createElementNS(svg.namespaceURI, 'g');
   const balance = data.unlimited ? '∞' : Number.isFinite(data.credits) ? new Intl.NumberFormat(language, { maximumFractionDigits: 3 }).format(data.credits) : null;
-  const creditDescription = balance === null ? t('creditsNotProvided') : `${t('quotaCredits')}\n${balance}`;
+  const creditDescription = state.client === 'claude' ? t('claudeQuotaHelp') : balance === null ? t('creditsNotProvided') : `${t('quotaCredits')}\n${balance}`;
   const description = depleted ? [t('quotaExhausted'), ...descriptions, creditDescription].join('\n') : creditDescription;
   center.setAttribute('class', 'quota-center'); center.setAttribute('tabindex', '0');
   center.setAttribute('role', 'img'); center.setAttribute('aria-label', description);
@@ -138,7 +138,7 @@ function quotaDisplay(provider: ProviderRow) {
   const usage = provider.usage, data = usage?.data;
   const box = node('div', null, 'quota');
   box.setAttribute('role', 'group');
-  if (!data) {
+  if (!data || !['fiveHour', 'weekly', 'monthly'].some(key => Object.hasOwn(data, key))) {
     box.append(node('span', t(usage?.status === 'signin' ? 'loginNeeded' : usage?.status === 'unavailable' ? 'quotaUnavailable' : 'quotaLoading'), 'quota-message'));
   } else {
     const tooltip = node('span', null, 'quota-tooltip'); tooltip.hidden = true; tooltip.id = `quota-tip-${provider.alias}`; tooltip.setAttribute('role', 'tooltip');
@@ -190,8 +190,13 @@ function renderProviders() {
     if (provider.type === 'account') detail.title = state.client === 'claude' ? t(label ? 'claudePlanCached' : 'claudePlanUnknownHelp') : label ? t(provider.usage?.data?.plan ? 'planLive' : 'planCached') : '';
     if (provider.plan && provider.usage?.data?.plan && provider.plan !== provider.usage.data.plan) detail.title = t('planMismatch', { cached: planLabel(provider.plan, state.client), live: label });
     identity.append(node('strong', provider.alias), detail); row.append(identity);
-    if (provider.type === 'account' && state.client !== 'claude' && provider.enabled !== false) {
+    if (provider.type === 'account' && provider.enabled !== false) {
       row.append(quotaDisplay(provider));
+      const refresh = button('', () => run('refresh-usage', provider.alias), 'icon-button refresh-quota'); refresh.append(icon('refresh'));
+      refresh.disabled = !!provider.usage?.refreshing;
+      refresh.title = t('refreshQuota'); refresh.setAttribute('aria-label', t('refreshQuota')); row.append(refresh);
+    }
+    if (provider.type === 'account' && state.client !== 'claude' && provider.enabled !== false) {
       const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('refresh'));
       reset.title = t('resetQuota'); reset.setAttribute('aria-label', t('resetQuota')); row.append(reset);
     }
@@ -289,6 +294,9 @@ function refresh(nextState?: DesktopSnapshot) {
     $('preferences-warning').hidden = !state.preferencesError;
     $('preferences-warning').textContent = state.preferencesError ? t('preferencesUnavailable', { code: state.preferencesError }) : '';
     $('native-images').hidden = !state.imageToolsBlocked;
+    const claudeHint = $('claude-desktop-hint');
+    claudeHint.hidden = state.client !== 'claude';
+    claudeHint.textContent = t('claudeDesktopGateway');
     if (state.error) showError(state.error);
     renderProviders(); syncUI.render(); extensions.render();
     renderLogin();

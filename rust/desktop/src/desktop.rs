@@ -797,12 +797,12 @@ async fn call(window: WebviewWindow, action: &str, mut payload: Value) -> Result
         }
         "usage-stats" | "state" | "client" | "switch" | "order" | "edit" | "remove" | "add-api"
         | "login" | "login-code" | "existing-login" | "import-login" | "models" | "reset-cards"
-        | "consume-reset" | "preferences" | "open-login" | "updates" | "update-download"
-        | "star" | "sync-client" | "sync-state" | "sync-guide" | "sync-tasks" | "sync-configure"
-        | "sync-select" | "sync-remove-remote" | "sync-resolve" | "sync-now" | "mcp-settings"
-        | "mcp-parse" | "mcp-details" | "mcp-change" | "skill-settings" | "skill-cancel"
-        | "skill-discard" | "skill-discover" | "skill-import" | "skill-update-all"
-        | "skill-change" => {}
+        | "consume-reset" | "refresh-usage" | "preferences" | "open-login" | "updates"
+        | "update-download" | "star" | "sync-client" | "sync-state" | "sync-guide"
+        | "sync-tasks" | "sync-configure" | "sync-select" | "sync-remove-remote"
+        | "sync-resolve" | "sync-now" | "mcp-settings" | "mcp-parse" | "mcp-details"
+        | "mcp-change" | "skill-settings" | "skill-cancel" | "skill-discard" | "skill-discover"
+        | "skill-import" | "skill-update-all" | "skill-change" => {}
         _ => bail!("Unsupported application action."),
     }
     let mut result = state

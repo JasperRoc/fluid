@@ -1,6 +1,10 @@
 # Claude connections / Claude 接入
 
-The Claude row manages **Claude Code CLI** and the **Code area in Claude Desktop** through one local route. The regular Claude Desktop chat interface is a separate product path. / Claude 栏通过同一本地路由管理 CLI 和 Desktop 的 Code 区域；Desktop 普通聊天界面属于另一条产品链路。
+The Claude row manages **Claude Code CLI**, **the Code area in Claude Desktop**, and **Desktop chat** through Fluid Gateway. Subscription chat uses the official Claude Code client because Desktop’s native chat authentication is a separate product path. / Claude 栏通过 Fluid Gateway 管理 CLI、Desktop 的 Code 区域和普通聊天。订阅聊天通过官方 Claude Code 桥接，因为 Desktop 原生聊天的认证属于另一条产品链路。
+
+Claude Desktop chat, its Code area and the CLI use Fluid Gateway. Desktop chat subscription requests run through an isolated official Claude Code client with the supplied conversation history; they do not depend on Desktop’s signed-in account. The bridge does not execute local tools. Requests requiring tools or unsupported sampling parameters need a compatible API provider. / Claude Desktop 普通聊天、Code 和 CLI 均通过 Fluid Gateway。普通聊天的订阅请求由隔离的官方 Claude Code 进程读取完整对话历史后生成回复，不依赖 Desktop 自己的登录。桥接不执行本地工具；需要工具或不支持的采样参数时应配置兼容的 API 服务商。
+
+Subscription rows show the five-hour and weekly limits returned by Claude, with automatic and manual refresh. Refresh reads usage; it does not reset quota. Claude does not share Codex’s reset-card mechanism. Anthropic’s model catalog lists models, not the subscription’s included access; some models, including Fable, require usage credits depending on the plan. / 订阅行显示 Claude 返回的 5 小时和周额度，支持自动及手动刷新。“刷新”是查询用量，不是重置额度；Claude 不共用 Codex 的重置卡机制。Anthropic 模型目录不代表套餐内权限，Fable 等模型是否需要额外 usage credits 由套餐决定。
 
 Add a Claude subscription through official login, or add an Anthropic Messages-compatible API. Importing a current setup uses only the available local credentials. / 可通过官方认证添加订阅，或添加兼容 Anthropic Messages 的 API；导入当前配置只使用本地可读凭据。
 

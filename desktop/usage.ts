@@ -45,6 +45,19 @@ export function normalizeUsage(payload, now = Date.now()) {
     credits: balance !== null && balance >= 0 ? balance : payload.credits?.has_credits === false && payload.credits?.unlimited !== true ? 0 : null, unlimited: payload.credits?.unlimited === true };
 }
 
+export function normalizeClaudeUsage(payload) {
+  if (!payload || !['five_hour', 'seven_day', 'limits'].some(key => Object.hasOwn(payload, key))) throw new Error('Invalid Claude usage response');
+  const window = (key, kind) => {
+    const item = payload[key] ?? payload.limits?.find(item => item.kind === kind);
+    const used = number(item?.utilization ?? item?.percent);
+    if (used === null) return null;
+    const reset = typeof item?.resets_at === 'string' ? Date.parse(item.resets_at) : NaN;
+    return { remaining: Math.max(0, Math.min(100, 100 - used)), resetsAt: Number.isFinite(reset) ? reset : null };
+  };
+  return { fiveHour: window('five_hour', 'session'), weekly: window('seven_day', 'weekly_all'), monthly: null,
+    credits: null, unlimited: false };
+}
+
 // Poll independently of inference. Only normalized limits cross the renderer IPC.
 export class SubscriptionUsage {
   declare root: string;
@@ -91,7 +104,7 @@ export class SubscriptionUsage {
     delete entry.failure;
     let client;
     const claude = this.client === 'claude';
-    const request = credentials => (this.fetchImpl || client.fetch)(claude ? 'https://api.anthropic.com/api/oauth/profile' : 'https://chatgpt.com/backend-api/wham/usage', {
+    const request = (credentials, url = claude ? 'https://api.anthropic.com/api/oauth/profile' : 'https://chatgpt.com/backend-api/wham/usage') => (this.fetchImpl || client.fetch)(url, {
       headers: claude ? claudeProfileHeaders(credentials.accessToken)
         : { authorization: `Bearer ${credentials.tokens.access_token}`, 'ChatGPT-Account-ID': credentials.tokens.account_id,
           accept: 'application/json', originator: 'codex_cli_rs' },
@@ -133,7 +146,22 @@ export class SubscriptionUsage {
         if (current.subscriptionType !== plan || current.rateLimitTier !== rateLimitTier || current.subscriptionTypeSource !== 'profile' || !Number.isFinite(current.subscriptionTypeVerifiedAt)) {
           atomic(path.join(provider.accountHome, 'oauth.json'), { ...current, subscriptionType: plan, rateLimitTier, subscriptionTypeSource: 'profile', subscriptionTypeVerifiedAt: this.now() });
         }
-        entry.data = { plan };
+        entry.data = { ...entry.data, plan };
+        const url = 'https://api.anthropic.com/api/oauth/usage';
+        let limits = await request(auth, url);
+        if (limits.status === 401 && (auth as ClaudeAuth).refreshToken) {
+          await limits.body?.cancel(); await refreshClaude(true);
+          limits = await request(auth, url);
+        }
+        if (!limits.ok) {
+          await limits.body?.cancel();
+          entry.status = limits.status === 401 ? 'signin' : 'unavailable';
+          entry.failure = limits.status === 401 ? 'authentication' : limits.status === 403 ? 'forbidden' : 'connection';
+          entry.failures = (entry.failures || 0) + 1; return;
+        }
+        const data = normalizeClaudeUsage(await limits.json());
+        if (abort.signal.aborted || claudeAuth(provider).accessToken !== (auth as ClaudeAuth).accessToken) return;
+        entry.data = { plan, ...data };
       } else entry.data = normalizeUsage(payload, this.now());
       entry.fetchedAt = this.now(); entry.status = 'ready'; entry.failures = 0;
       delete entry.failure;

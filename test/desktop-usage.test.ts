@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SubscriptionUsage, normalizeUsage } from '../desktop/usage.js';
+import { SubscriptionUsage, normalizeUsage, normalizeClaudeUsage } from '../desktop/usage.js';
 import { planLabel, claudeSavedPlan, claudeProfilePlan } from '../src/plans.js';
 import { atomic } from '../src/store.js';
 
+const claudeLimits = { five_hour: { utilization: 25, resets_at: null }, seven_day: { utilization: 60, resets_at: '2030-01-01T00:00:00Z' } };
 const payload = (plan = 'plus') => ({ plan_type: plan, rate_limit: {
   primary_window: { used_percent: 25, limit_window_seconds: 18000, reset_at: 1900000000 },
   secondary_window: { used_percent: 80, limit_window_seconds: 604800, reset_after_seconds: 3600 },
@@ -21,6 +22,34 @@ function setup(t, options = {}) {
 }
 const done = usage => Promise.all([...usage.entries.values()].map(entry => entry.pending));
 
+test('Claude usage normalizes percentages and reset times without treating a spending cap as a balance', () => {
+  const data = normalizeClaudeUsage({ ...claudeLimits, extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 1000 }, email: 'private' });
+  assert.equal(data.fiveHour.remaining, 75); assert.equal(data.fiveHour.resetsAt, null);
+  assert.equal(data.weekly.remaining, 40); assert.equal(data.weekly.resetsAt, Date.parse('2030-01-01T00:00:00Z'));
+  assert.equal(data.credits, null); assert.equal(data.monthly, null);
+  assert.equal(normalizeClaudeUsage({ five_hour: { utilization: 100, resets_at: 'invalid' } }).fiveHour.remaining, 0);
+  assert.equal(normalizeClaudeUsage({ five_hour: { utilization: null } }).fiveHour, null);
+  assert.equal(normalizeClaudeUsage({ limits: [{ kind: 'weekly_all', percent: 20 }] }).weekly.remaining, 80);
+  assert.throws(() => normalizeClaudeUsage({}), /Invalid Claude usage/);
+  assert.doesNotMatch(JSON.stringify(data), /private|5000|1000/);
+});
+
+test('Claude quota refresh retains the last limits when usage fails independently of profile', async t => {
+  let failed = false;
+  const { usage, state, accountHome } = setup(t, { client: 'claude', fetchImpl: async url => url.endsWith('/usage')
+    ? failed ? new Response('private error', { status: 403 }) : Response.json(claudeLimits)
+    : Response.json({ account: { has_claude_pro: true } }) });
+  atomic(path.join(accountHome, 'oauth.json'), { accessToken: 'private', scopes: ['user:profile'] });
+  usage.snapshot(state); await done(usage);
+  assert.equal(usage.snapshot(state).account.status, 'ready');
+  assert.equal(usage.snapshot(state).account.data.weekly.remaining, 40);
+  failed = true; usage.snapshot(state, 'account'); await done(usage);
+  const stale = usage.snapshot(state).account;
+  assert.equal(stale.status, 'unavailable'); assert.equal(stale.failure, 'forbidden');
+  assert.equal(stale.data.fiveHour.remaining, 75); assert.equal(stale.data.plan, 'pro');
+  assert.doesNotMatch(JSON.stringify(stale), /private/);
+});
+
 test('Claude active subscription flags override a legacy Pro organization, while contradictory saved plans stay unknown', () => {
   assert.equal(claudeProfilePlan({ account: { has_claude_pro: false, has_claude_max: false }, organization: { organization_type: 'claude_pro', rate_limit_tier: 'default_claude_ai' } }), 'free');
   assert.equal(claudeProfilePlan({ account: { has_claude_pro: true, has_claude_max: false }, organization: { organization_type: 'claude_pro' } }), 'pro');
@@ -34,7 +63,7 @@ test('Claude active subscription flags override a legacy Pro organization, while
 });
 
 test('verified Free replaces a stale saved Pro and survives a fresh app instance without exposing account details', async t => {
-  const { usage, state, accountHome } = setup(t, { client: 'claude', fetchImpl: async () => Response.json({
+  const { usage, state, accountHome } = setup(t, { client: 'claude', fetchImpl: async url => url.endsWith('/api/oauth/usage') ? Response.json(claudeLimits) : Response.json({
     account: { uuid: 'private-user', email: 'private@example.test', has_claude_pro: false, has_claude_max: false },
     organization: { uuid: 'private-org', organization_type: 'claude_pro', rate_limit_tier: 'default_claude_ai' },
   }) });
@@ -67,7 +96,7 @@ test('a delayed profile cannot rewrite a replaced or removed Claude login', asyn
 });
 
 test('a verified Max downgrade also replaces the old Ultra rate tier in the saved login', async t => {
-  const { usage, state, accountHome } = setup(t, { client: 'claude', fetchImpl: async () => Response.json({ organization: { organization_type: 'claude_max', rate_limit_tier: 'default_claude_max_5x' } }) });
+  const { usage, state, accountHome } = setup(t, { client: 'claude', fetchImpl: async url => url.endsWith('/api/oauth/usage') ? Response.json(claudeLimits) : Response.json({ organization: { organization_type: 'claude_max', rate_limit_tier: 'default_claude_max_5x' } }) });
   atomic(path.join(accountHome, 'oauth.json'), { accessToken: 'private-access', subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x', scopes: ['user:profile'] });
   usage.snapshot(state); await done(usage);
   assert.equal(usage.snapshot(state).account.data.plan, 'max');
@@ -92,6 +121,7 @@ test('Codex plan changes are reread with the same credentials after the cache in
 test('Claude plans refresh online, retain the last known plan on failure and never guess Free from missing fields', async t => {
   let clock = 0, type = 'claude_free', tier = null, fail = false, calls = 0;
   const { usage, state, accountHome } = setup(t, { client: 'claude', now: () => clock, fetchImpl: async (url, options) => {
+    if (url.endsWith('/api/oauth/usage')) return Response.json(claudeLimits);
     calls++; assert.equal(url, 'https://api.anthropic.com/api/oauth/profile');
     assert.equal(options.headers.authorization, 'Bearer claude-private'); assert.equal(options.redirect, 'error');
     return fail ? new Response('private error', { status: 503 }) : Response.json({ organization: { organization_type: type, rate_limit_tier: tier }, account: { email: 'private@example.test' } });
@@ -135,6 +165,7 @@ test('Claude profile authentication refreshes once on rejection and preserves th
       refreshes++; assert.equal(JSON.parse(options.body).refresh_token, 'private-refresh');
       return Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 });
     }
+    if (url.endsWith('/api/oauth/usage')) return Response.json(claudeLimits);
     profiles++;
     if (profiles === 1) return new Response('', { status: 401 });
     assert.equal(options.headers.authorization, 'Bearer new-access');
@@ -281,6 +312,7 @@ test('Claude plan labels use its own Free, Pro, Max and Ultra names without chan
 
 test('Claude profile requests include JSON OAuth headers and expired refresh failure is reported as sign-in required',async t=>{
  const {usage,state,accountHome}=setup(t,{client:'claude',fetchImpl:async(url,options)=>{
+  if(url.endsWith('/api/oauth/usage'))return Response.json(claudeLimits);
   assert.equal(options.headers['content-type'],'application/json');
   if(url.endsWith('/oauth/token'))return Response.json({error:'invalid_grant'},{status:400});
   assert.equal(options.headers['anthropic-beta'],'oauth-2025-04-20');

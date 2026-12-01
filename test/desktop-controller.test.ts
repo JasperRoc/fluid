@@ -243,7 +243,7 @@ test('live Claude plan changes override old sign-in metadata without changing cr
   addProvider('personal', { type: 'account', accountHome }, controller.providerRoot);
   let clock = 0, type = 'claude_pro', calls = 0;
   controller.claudeUsage.now = () => clock;
-  controller.claudeUsage.fetchImpl = async () => { calls++; return Response.json({ organization: { organization_type: type } }); };
+  controller.claudeUsage.fetchImpl = async url => url.endsWith('/api/oauth/usage') ? Response.json({ five_hour: null, seven_day: null }) : (calls++, Response.json({ organization: { organization_type: type } }));
   assert.equal(controller.snapshot().providers[0].plan, 'free');
   await controller.claudeUsage.entries.get('personal').pending;
   assert.equal(controller.snapshot().providers[0].plan, 'pro');
@@ -257,6 +257,26 @@ test('live Claude plan changes override old sign-in metadata without changing cr
   assert.equal(rateLimitTier, null);
   assert.deepEqual(saved, auth);
   assert.equal(readState(controller.providerRoot).active, 'personal');
+});
+
+test('manual quota refresh queries the requested Claude account and rejects API rows', async t => {
+  const controller = setup(t); controller.clientSelection('claude');
+  controller.runtime.active = true;
+  t.after(() => controller.claudeUsage.close());
+  const accountHome = path.join(controller.providerRoot, 'accounts', 'personal');
+  atomic(path.join(accountHome, 'oauth.json'), { accessToken: 'private', scopes: ['user:profile'] });
+  addProvider('personal', { type: 'account', accountHome }, controller.providerRoot);
+  controller.addAPI({ alias: 'api', key: 'private-key' });
+  let calls = 0;
+  controller.claudeUsage.fetchImpl = async url => {
+    calls++; return Response.json(url.endsWith('/usage') ? { five_hour: { utilization: calls }, seven_day: null } : { account: { has_claude_pro: true } });
+  };
+  await controller.refreshUsage('personal');
+  const first = calls;
+  const next = await controller.refreshUsage('personal');
+  assert.equal(calls, first + 2);
+  assert.equal(next.providers.find(provider => provider.alias === 'personal').usage.data.fiveHour.remaining, 100 - calls);
+  await assert.rejects(controller.refreshUsage('api'), /subscription account/);
 });
 
 test('an invalid Claude login displays reauthentication instead of its cached subscription tier',t=>{

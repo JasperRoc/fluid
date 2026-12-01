@@ -1254,10 +1254,10 @@ test('zero quota uses an outlined warning icon; Go, plan tiers, purchased credit
 
 test('Claude account rows display Free, Pro, Max and Ultra while missing plans stay unknown', { skip: !enabled, timeout: 45000 }, async t => {
   const { app, page } = await launch(t);
-  const providers = ['free', 'pro', 'max', 'ultra', 'unknown'].map(plan => ({ alias: plan, type: 'account', plan: plan === 'unknown' ? null : plan, active: plan === 'free' }));
+  const providers = ['free', 'pro', 'max', 'ultra', 'unknown'].map(plan => ({ alias: plan, type: 'account', plan: plan === 'unknown' ? null : plan, active: plan === 'free', usage: plan === 'unknown' ? null : { status: 'ready', data: { plan, fiveHour: { remaining: 75, resetsAt: null }, weekly: { remaining: 40, resetsAt: null }, credits: null } } }));
   await app.evaluate(({ ipcMain, BrowserWindow, powerMonitor }, providers) => {
     powerMonitor.emit('lock-screen');
-    const state = { client: 'claude', running: true, active: 'free', providers, language: 'en', theme: 'light', dark: false, version: '0.5.20', update: { phase: 'idle' } };
+    const state = { client: 'claude', running: true, active: 'free', providers, language: 'en', theme: 'light', dark: false, version: '0.1.1', update: { phase: 'idle' } };
     ipcMain.removeHandler('fluid:call');
     ipcMain.handle('fluid:call', (_event, action, payload) => { if (action === 'preferences') { Object.assign(state, payload); state.dark = state.theme === 'dark'; } return state; });
     BrowserWindow.getAllWindows()[0].webContents.send('fluid:changed', state);
@@ -1268,7 +1268,14 @@ test('Claude account rows display Free, Pro, Max and Ultra while missing plans s
     assert.equal(await detail.getAttribute('title'), 'Claude subscription plan.');
   }
   await page.locator('[data-alias="unknown"] .identity small').filter({ hasText: 'Claude · Plan unknown' }).waitFor();
-  assert.equal(await page.locator('.quota, .reset-quota, #claude-desktop-hint').count(), 0);
+  assert.equal(await page.locator('.quota').count(), 5);
+  assert.equal(await page.locator('.refresh-quota').count(), 5);
+  assert.equal(await page.locator('.reset-quota').count(), 0);
+  assert.equal(await page.locator('[data-alias="pro"] .quota-segment').count(), 2);
+  assert.match(await page.locator('[data-alias="pro"] .quota-segment').first().getAttribute('aria-label'), /75% remaining/);
+  assert.equal(await page.locator('#claude-desktop-hint').isVisible(), true);
+  assert.match(await page.locator('#claude-desktop-hint').textContent(), /Fluid Gateway/);
+  await page.locator('[data-alias="pro"] .refresh-quota').click();
   await page.screenshot({ path: path.join(project, '.desktop-test', 'claude-plans-en-light.png'), animations: 'disabled' });
   await page.click('#language-button'); await page.click('[data-language="zh-CN"]'); await providersPage(page);
   await page.click('#theme-button'); await page.click('[data-theme="dark"]'); await providersPage(page);

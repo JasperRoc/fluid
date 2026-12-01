@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import { removeDesktopData } from './uninstall.js';
 import type { DesktopSnapshot } from './ipc.js';
 import { serveWorker } from '../src/worker-transport.js';
+import { startClaudeSubscription, claudeSubscriptionsPending, closeClaudeSubscriptions } from '../src/claude-subscription.js';
 
 const root = path.resolve(process.env.SWITCH_HOME || path.join(os.homedir(), '.fluid'));
 const codexHome = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
@@ -87,6 +88,7 @@ async function call(action: string, payload, context) {
       const { nativeAccountImage } = await import('./native-images.js');
       return nativeAccountImage(root, payload, controller.network());
     }
+    case 'claude-subscription': return startClaudeSubscription(root, payload, changed);
     case 'auth-required':
       if (payload.client === 'claude') {
         if (controller.claudeLogin?.alias !== payload.alias && ['starting', 'pending'].includes(controller.claudeLogin?.phase)) return null;
@@ -126,6 +128,7 @@ async function call(action: string, payload, context) {
         case 'existing-login': return controller.existingLogin();
         case 'import-login': result = await controller.importLogin(payload); break;
         case 'models': return await controller.models(payload, nativeVersion);
+        case 'refresh-usage': result = await controller.refreshUsage(payload); break;
         case 'reset-cards': return await controller.resetCards(payload);
         case 'consume-reset': return await controller.consumeReset(payload);
         case 'sync-client': {
@@ -213,9 +216,10 @@ notify = serveWorker(async (action, payload, context) => {
 }, {
   events: true,
   retained: () => !!(controller.reauth.pending() || ['starting', 'pending'].includes(controller.claudeLogin?.phase)
-    || ['downloading', 'ready'].includes(updater.state.phase) || skills.preview),
-  parallel: new Set(['skill-cancel', 'state', 'foreground', 'update-download', 'installed-version', 'codex-metadata', 'auth-required']),
+    || ['downloading', 'ready'].includes(updater.state.phase) || skills.preview || claudeSubscriptionsPending()),
+  parallel: new Set(['skill-cancel', 'state', 'foreground', 'update-download', 'installed-version', 'codex-metadata', 'auth-required', 'claude-subscription']),
   close: async () => {
+    closeClaudeSubscriptions();
     clearInterval(usageTimer);
     skillDownload?.abort();
     controller.reauth.close(); controller.claudeLogin?.cancel?.();

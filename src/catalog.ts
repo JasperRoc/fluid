@@ -393,7 +393,9 @@ export async function discoverClaudeModels(provider: Provider, root: string, { f
       if (next) cursors.add(next);
       cursor = next;
     } while (cursor);
-    return { models, notice: 'Claude models come from this provider’s /v1/models endpoint. Listing a model does not guarantee Messages or tool compatibility.' };
+    return { models, notice: provider.type === 'account'
+      ? 'Models come from Anthropic’s catalog, not a subscription entitlement check. Some models, including Fable, may require usage credits. Desktop subscription chat uses the official Claude Code bridge.'
+      : 'Claude models come from this provider’s /v1/models endpoint. Listing a model does not guarantee Messages or tool compatibility.' };
   } catch { throw new Error('Unable to read this Claude provider’s model catalog. Check its Anthropic Messages endpoint and model-list permissions.'); }
   finally { await client?.close(); }
 }

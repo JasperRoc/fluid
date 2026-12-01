@@ -89,7 +89,7 @@ export class DesktopRuntime {
   syncClaude() {
     if (!this.clientEnabled('claude')) return;
     const state = init(path.join(this.root, 'claude'));
-    if (Object.keys(state.providers).length) {
+    if (Object.values(state.providers).some(provider => provider.enabled !== false)) {
       if (this.claudeHome) activateClaude(this.root, this.claudeHome, this.port, state.token, claudeModelEnvironment(state.providers[state.active]), claudeCompactWindows(state.providers[state.active]));
       activateClaudeDesktop(this.root, this.claudeDesktop, this.port, state.token);
     } else {

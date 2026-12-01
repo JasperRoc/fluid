@@ -53,7 +53,7 @@ h2 { margin: 0 0 7px; font-size: 17px; font-weight: 650; letter-spacing: -.25px;
 .quota-message { color:var(--muted); font-size:10px; font-weight:400; }
 .quota.stale .quota-ring { opacity:.55; }
 .quota-tooltip { position:absolute; top:50%; right:calc(100% + 10px); transform:translateY(-50%); z-index:10; width:max-content; max-width:260px; padding:8px 12px; border:1px solid rgba(255,255,255,.12); border-radius:12px; background:rgba(26,27,30,.94); backdrop-filter:blur(28px) saturate(140%); box-shadow:0 5px 18px rgba(0,0,0,.16); color:#fff; font-size:11px; font-weight:400; line-height:1.7; white-space:pre-line; text-align:left; pointer-events:none; }
-.provider button.reset-quota { width:30px; height:30px; padding:6px; color:var(--muted); background:transparent; border:0; box-shadow:none; }
+.provider button.reset-quota,.provider button.refresh-quota { width:30px; height:30px; padding:6px; color:var(--muted); background:transparent; border:0; box-shadow:none; }
 #reset-dialog { max-height:calc(100vh - 48px); overflow:auto; }
 #reset-card-list { display:grid; gap:10px; margin:18px 0; }
 button.reset-card { display:flex; gap:12px; align-items:center; width:100%; padding:14px; text-align:left; border-radius:16px; }

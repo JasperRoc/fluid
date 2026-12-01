@@ -135,6 +135,15 @@ export class DesktopController {
     this.taskSync.closed = false;
     this.taskSync.setPaused(false);
   }
+  async refreshUsage(alias: string) {
+    const state = readState(this.providerRoot), provider = state.providers[aliasName(alias)];
+    if (provider?.type !== 'account') throw new Error('Choose a subscription account.');
+    const usage = this.client === 'claude' ? this.claudeUsage : this.usage;
+    await usage.entries.get(alias)?.pending;
+    usage.snapshot(state, alias);
+    await usage.entries.get(alias)?.pending;
+    return this.snapshot();
+  }
   resetCards(alias) {
     if (this.client !== 'codex') throw new Error('Reset cards are available for Codex subscriptions only.');
     const provider = readState(this.root).providers[aliasName(alias)];

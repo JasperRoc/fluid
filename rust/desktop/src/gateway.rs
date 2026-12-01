@@ -1838,14 +1838,38 @@ async fn claude_request(
                             payload["stream"] == true,
                         ));
                     }
-                    let result = match gateway
-                        .client()
-                        .post(format!("{base}{forwarded_path}"))
-                        .headers(headers)
-                        .json(&payload)
-                        .send()
-                        .await
-                    {
+                    let upstream = if desktop && provider.is_account() && target == "/v1/messages" {
+                        match gateway
+                            .worker
+                            .call(
+                                "claude-subscription",
+                                json!({"alias":alias,"request":payload}),
+                                Value::Null,
+                            )
+                            .await
+                        {
+                            Ok(bridge) => match (bridge["url"].as_str(), bridge["token"].as_str()) {
+                                (Some(url), Some(token)) => {
+                                    reqwest::Client::new()
+                                        .post(url)
+                                        .bearer_auth(token)
+                                        .send()
+                                        .await
+                                }
+                                _ => return Ok(error(502, "Unable to start the Claude subscription bridge.", true)),
+                            },
+                            Err(_) => return Ok(error(502, "Unable to start the Claude subscription bridge. Check Claude Code and sign-in.", true)),
+                        }
+                    } else {
+                        gateway
+                            .client()
+                            .post(format!("{base}{forwarded_path}"))
+                            .headers(headers)
+                            .json(&payload)
+                            .send()
+                            .await
+                    };
+                    let result = match upstream {
                         Ok(response) => Attempt::receive(response, true, false, &mut meter).await,
                         Err(_) => Attempt::failure(
                             502,
