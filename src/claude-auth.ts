@@ -53,7 +53,7 @@ export async function removeClaudeLogin(directory, executeImpl = execute) {
   catch (error) { if (error.code !== 44) throw new Error('Unable to remove this isolated Claude Keychain login. Allow Keychain access and retry.'); }
 }
 export const claudeHome = () => path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
-export function claudeBinary({ env = process.env, home = os.homedir(), platform = process.platform, arch = process.arch, files = fs } = {}) {
+export function claudeBinary({ env = process.env, home = os.homedir(), platform = process.platform, arch = process.arch, files = fs, preferBundled = false } = {}) {
   if (env.SWITCH_CLAUDE_BIN) return env.SWITCH_CLAUDE_BIN;
   const name = platform === 'win32' ? 'claude.exe' : 'claude';
   const dirs = [path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(platform === 'win32' ? ';' : ':').filter(Boolean)];
@@ -63,7 +63,7 @@ export function claudeBinary({ env = process.env, home = os.homedir(), platform 
     catch { return false; }
   };
   const binary = dirs.map(dir => path.join(dir, name)).find(usable);
-  if (binary) return binary;
+  if (binary && !preferBundled) return binary;
   // Editor extensions bundle the official native CLI even without a shell command.
   const extensions = [];
   for (const editor of ['.vscode', '.vscode-insiders', '.cursor']) {
@@ -77,8 +77,27 @@ export function claudeBinary({ env = process.env, home = os.homedir(), platform 
       if (usable(file)) extensions.push({ file, version: match[1] });
     }
   }
+  if (preferBundled) {
+    const support = platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : platform === 'win32' ? env.APPDATA : undefined;
+    for (const profile of support ? ['Claude', 'Claude-3p'] : []) {
+      const directory = path.join(support, profile, 'claude-code');
+      let versions;
+      try { versions = files.readdirSync(directory, { withFileTypes: true }); } catch { continue; }
+      for (const version of versions) {
+        if (!version.isDirectory() || !/^\d+\.\d+\.\d+$/.test(version.name)) continue;
+        const folder = path.join(directory, version.name);
+        const candidates = platform === 'darwin' ? [path.join(folder, 'claude.app', 'Contents', 'MacOS', name)] : [path.join(folder, name)];
+        let entries;
+        try { entries = files.readdirSync(folder, { withFileTypes: true }); } catch { continue; }
+        for (const entry of entries) if (entry.isDirectory())
+          candidates.push(platform === 'darwin' ? path.join(folder, entry.name, 'claude.app', 'Contents', 'MacOS', name) : path.join(folder, entry.name, name));
+        for (const file of candidates) if (usable(file)) extensions.push({ file, version: version.name });
+      }
+    }
+  }
   extensions.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
   if (extensions.length) return extensions[0].file;
+  if (binary) return binary;
   throw new Error('Unable to find Claude Code. Install the CLI or its VS Code extension, or set SWITCH_CLAUDE_BIN to its executable.');
 }
 export async function existingClaudeAuth(directory = claudeHome(), { platform = process.platform, explicit = !!process.env.CLAUDE_CONFIG_DIR, executeImpl = execute } = {}): Promise<ClaudeAuth> {

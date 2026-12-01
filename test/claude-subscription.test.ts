@@ -57,11 +57,49 @@ test('subscription bridge returns JSON usage and preserves upstream rate-limit e
   const rejected = await claudeSubscriptionResponse({ ...options, payload: { ...payload, stream: false }, spawnImpl: fakeSpawn(null, [{ type: 'result', is_error: true, api_error_status: 429, result: 'Usage credits required private-token' }]) });
   assert.equal(rejected.status, 429); assert.doesNotMatch(await rejected.text(), /private-token/);
 });
-test('subscription bridge rejects tools without executing them and cancellation stops the child and removes history', async t => {
+test('subscription bridge rejects malformed tools and cancellation stops the child and removes history', async t => {
   const options = setup(t);
   assert.equal((await claudeSubscriptionResponse({ ...options, payload: { ...payload, tools: [{ name: 'Read' }] }, spawnImpl: () => assert.fail('tool request spawned a process') })).status, 400);
   const abort = new AbortController(); let child, directory;
   const response = await claudeSubscriptionResponse({ ...options, payload, signal: abort.signal, spawnImpl: fakeSpawn((_args, env, process) => { child = process; directory = env.cwd; }) });
   const reading = response.text(); abort.abort(); await assert.rejects(reading);
   assert.equal(child.killed, true); assert.equal(fs.existsSync(directory), false);
+});
+
+test('subscription tools expose schemas and return tool calls and JSON inputs to the outer client without execution', async t => {
+ const options=setup(t);let config,child;
+ const pending=claudeSubscriptionResponse({...options,payload:{...payload,stream:false,tools:[{name:'Read',description:'Read a file',input_schema:{type:'object',properties:{path:{type:'string'}}}}]},spawnImpl:fakeSpawn((args,_env,process)=>{
+  child=process;config=JSON.parse(args[args.indexOf('--mcp-config')+1]).mcpServers.fluid;
+ },[])});
+ while(!config)await new Promise(resolve=>setImmediate(resolve));
+ const rpc=async(method,id=1)=>{const response=await fetch(config.url,{method:'POST',headers:{authorization:config.headers.Authorization,'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method,id,params:{protocolVersion:'2025-03-26'}})});return response.json();};
+ assert.equal((await rpc('initialize')).result.capabilities.tools!==undefined,true);
+ const tools=(await rpc('tools/list')).result.tools;
+ assert.deepEqual(tools,[{name:'tool0',description:'Read: Read a file',inputSchema:{type:'object',properties:{path:{type:'string'}}}}]);
+ assert.equal((await rpc('tools/call')).error.code,-32601);
+ for(const event of [events[0].event,{type:'content_block_start',index:0,content_block:{type:'tool_use',id:'call_1',name:'mcp__fluid__tool0',input:{}}},{type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:'{"path":"a.txt"}'}},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:'tool_use'},usage:{output_tokens:12}},{type:'message_stop'}])child.stdout.write(JSON.stringify({type:'stream_event',event})+'\n');
+ const value=await (await pending).json();assert.equal(value.stop_reason,'tool_use');assert.deepEqual(value.content,[{type:'tool_use',id:'call_1',name:'Read',input:{path:'a.txt'}}]);assert.equal(child.killed,true);
+});
+
+test('resumed tool results stay paired in history before Claude Code reads stdin', async t => {
+ const options=setup(t);
+ const messages=[{role:'user',content:'Read a.txt'},{role:'assistant',content:[{type:'tool_use',id:'call_1',name:'Read',input:{path:'a.txt'}}]},{role:'user',content:[{type:'tool_result',tool_use_id:'call_1',content:'file contents'}]}];
+ const response=await claudeSubscriptionResponse({...options,payload:{...payload,messages,tools:[{name:'Read',input_schema:{type:'object'}}]},spawnImpl:fakeSpawn((args,_env,child)=>{
+  const history=fs.readFileSync(args[args.indexOf('--resume')+1],'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(history.length,3);assert.equal(history[1].message.stop_reason,'tool_use');
+  assert.equal(history[1].message.content[0].name,'mcp__fluid__tool0');
+  assert.deepEqual(history[2].message,messages[2]);
+  child.stdin.on('data',bytes=>assert.equal(JSON.parse(bytes).message.content,'Continue from the tool results above.'));
+ },events)});
+ assert.match(await response.text(),/1734/);
+});
+
+test('Claude Code API system messages retain their position and content in the subscription conversation', async t => {
+ const options=setup(t),messages=[{role:'user',content:'hello'},{role:'system',content:[{type:'text',text:'Runtime context after the user prompt',cache_control:{type:'ephemeral',ttl:'5m'}}]}];
+ const response=await claudeSubscriptionResponse({...options,payload:{...payload,messages},spawnImpl:fakeSpawn((args,_env,child)=>{
+  const history=fs.readFileSync(args[args.indexOf('--resume')+1],'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(history[0].message.content,'hello');
+  child.stdin.on('data',bytes=>assert.deepEqual(JSON.parse(bytes).message,{role:'user',content:[{type:'text',text:'Runtime context after the user prompt'}]}));
+ },events)});
+ assert.match(await response.text(),/1734/);
 });

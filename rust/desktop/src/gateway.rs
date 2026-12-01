@@ -1838,7 +1838,7 @@ async fn claude_request(
                             payload["stream"] == true,
                         ));
                     }
-                    let upstream = if desktop && provider.is_account() && target == "/v1/messages" {
+                    let upstream = if provider.is_account() && target == "/v1/messages" {
                         match gateway
                             .worker
                             .call(
@@ -1953,6 +1953,12 @@ async fn claude_request(
             reject
         } else if answer.capacity {
             503
+        } else if let Some(status @ (400 | 404 | 422)) = answer
+            .frame
+            .as_ref()
+            .and_then(|frame| frame["status"].as_u64())
+        {
+            status as u16
         } else if answer.frame.is_some() {
             if reject != 0 {
                 reject
@@ -1970,7 +1976,7 @@ async fn claude_request(
                 .unwrap_or_default()
                 .to_owned()
         } else {
-            String::new()
+            detail.clone()
         };
         let safe_text = [&state.token, secrets.as_ref().unwrap_or(&state.token)]
             .into_iter()
@@ -1991,14 +1997,16 @@ async fn claude_request(
         }
         attempts.push(failure);
         if recoverable(status, &detail) || model_denied(status, &detail) {
-            gateway.claude_cooling.lock().unwrap().block(
-                &alias,
-                if matches!(status, 401 | 402) {
-                    ""
-                } else {
-                    &model
-                },
-            );
+            if !blocked && !unsupported && status != 400 {
+                gateway.claude_cooling.lock().unwrap().block(
+                    &alias,
+                    if matches!(status, 401 | 402) {
+                        ""
+                    } else {
+                        &model
+                    },
+                );
+            }
             let latest = State::load(&root).unwrap_or_else(|_| state.clone());
             let next = if state.generation != latest.generation {
                 latest.active.clone().filter(|name| {
@@ -2057,7 +2065,14 @@ async fn claude_request(
             .find(|item| item["skipped"] != true)
             .unwrap_or_else(|| attempts.last().unwrap());
         let actual = cause["status"].as_u64().unwrap_or(502) as u16;
-        let client_status = if desktop && matches!(actual, 401 | 402) {
+        let credits_required = actual == 429
+            && matches_regex!(
+                r"(?i)(?:requires?|required).{0,40}usage credits|usage credits.{0,40}(?:requires?|required)",
+                cause["message"].as_str().unwrap_or_default()
+            );
+        let client_status = if blocked || credits_required {
+            400
+        } else if desktop && matches!(actual, 401 | 402) {
             502
         } else {
             actual

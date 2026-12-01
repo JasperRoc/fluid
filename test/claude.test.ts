@@ -81,6 +81,16 @@ test('Claude detection finds the newest compatible editor binary without a termi
   }
 });
 
+test('subscription inference selects the newest bundled official client instead of a stale shell link', t => {
+ const home=fixture(t), standalone=path.join(home,'.local/bin/claude');
+ fs.mkdirSync(path.dirname(standalone),{recursive:true});fs.writeFileSync(standalone,'fixture',{mode:0o700});
+ const bundled=path.join(home,'Library/Application Support/Claude-3p/claude-code/2.1.331/hash/claude.app/Contents/MacOS/claude');
+ fs.mkdirSync(path.dirname(bundled),{recursive:true});fs.writeFileSync(bundled,'fixture',{mode:0o700});
+ const options={home,platform:'darwin',arch:'arm64',env:{PATH:''},files:localFiles(home)};
+ assert.equal(claudeBinary(options),standalone);
+ assert.equal(claudeBinary({...options,preferBundled:true}),bundled);
+ assert.equal(claudeBinary({...options,preferBundled:true,env:{SWITCH_CLAUDE_BIN:'explicit'}}),'explicit');
+});
 test('Claude detection ignores broken links, directories and nonexecutable files', { skip: process.platform === 'win32' }, t => {
   const home = fixture(t), extensions = path.join(home, '.vscode', 'extensions');
   fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });

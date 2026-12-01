@@ -9,13 +9,21 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const [previous = 'v0.1.2.1', directory] = process.argv.slice(2);
+const [previous = 'v0.1.2.2', directory] = process.argv.slice(2);
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const source = execFileSync('git', ['show', `${previous}:desktop/updater.ts`], { cwd: root, encoding: 'utf8' });
 const file = path.join(root, '.build', 'desktop', `.update-compat-${crypto.randomUUID()}.mjs`);
+const versionFile = file.replace('.mjs', '-version.mjs');
 const repository = 'https://github.com/JasperRoc/fluid';
 try {
-  fs.writeFileSync(file, ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
+  const compilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext };
+  let shippedSource = source;
+  if (source.includes('../src/version.js')) {
+    const versionSource = execFileSync('git', ['show', `${previous}:src/version.ts`], { cwd: root, encoding: 'utf8' });
+    fs.writeFileSync(versionFile, ts.transpileModule(versionSource, { compilerOptions }).outputText);
+    shippedSource = source.replaceAll('../src/version.js', `./${path.basename(versionFile)}`);
+  }
+  fs.writeFileSync(file, ts.transpileModule(shippedSource, { compilerOptions }).outputText);
   const { selectRelease, DesktopUpdater } = await import(pathToFileURL(file).href);
   const assets = ['mac-arm64.zip', 'mac-x64.zip', 'win-x64.exe'].map(suffix => {
     const name = `fluid-${version}-${suffix}`, bytes = directory ? fs.readFileSync(path.join(directory, name)) : Buffer.from('compatibility fixture');
@@ -46,4 +54,7 @@ try {
     await updater.verifiedWindowsInstaller();
     console.log(`${previous} → v${version}: shipped updater downloaded and SHA-256 verified the installer without installing it.`);
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
-} finally { fs.rmSync(file, { force: true }); }
+} finally {
+  fs.rmSync(file, { force: true });
+  fs.rmSync(versionFile, { force: true });
+}

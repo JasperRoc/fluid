@@ -191,6 +191,33 @@ test('native Codex and Claude fail over opaque HTTP 400 rejections before output
   }
 });
 
+test('CLI subscription requests use the official-client bridge and preserve tool schemas', { skip: !binary || process.platform === 'win32', timeout: 30000 }, async t => {
+ const fixture=roots(t);let app;t.after(async()=>{await app?.close();fixture.close();});
+ const accountHome=path.join(fixture.root,'account'),client=path.join(fixture.root,'official-claude');
+ atomic(path.join(accountHome,'oauth.json'),{accessToken:'fixture-oauth',expiresAt:Date.now()+3600000});
+ addProvider('subscription',{type:'account',accountHome},fixture.claude);
+ fs.writeFileSync(client,`#!${process.execPath}\nconst args=process.argv.slice(2);if(args[args.indexOf('--model')+1]!=='claude-opus-test'||!JSON.parse(args[args.indexOf('--mcp-config')+1]).mcpServers.fluid)process.exit(2);process.stdin.resume();process.stdin.on('end',()=>{for(const event of [${JSON.stringify({type:'message_start',message:{id:'msg_fixture',type:'message',role:'assistant',model:'claude-opus-test',content:[],usage:{input_tokens:1,output_tokens:0}}})}, {type:'content_block_start',index:0,content_block:{type:'text',text:''}},{type:'content_block_delta',index:0,delta:{type:'text_delta',text:'BRIDGE_OK'}},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:1}},{type:'message_stop'}])process.stdout.write(JSON.stringify({type:'stream_event',event})+'\\n');});\n`,{mode:0o700});
+ fixture.env.SWITCH_CLAUDE_BIN=client;
+ app=await start(binary,fixture,['--service']);await until(async()=>(await app.call('/health')).ok,'gateway startup');
+ const response=await app.call('/claude/v1/messages',{model:'claude-opus-test',messages:[{role:'user',content:'hello'}],tools:[{name:'Read',input_schema:{type:'object'}}]}, {},fixture.claudeToken);
+ assert.equal(response.status,200);assert.match(await response.text(),/BRIDGE_OK/);
+});
+
+test('Claude validation errors never turn into cooldown rate limits and blocked retries keep a readable cause', { skip: !binary || process.platform === 'win32', timeout: 30000 }, async t => {
+ const fixture=roots(t);let app,mode='validation',calls=0;
+ t.after(async()=>{await app?.close();fixture.close();});
+ const upstream=await listener(t,(_req,res)=>{calls++;json(res,mode==='validation'?400:429,{error:{type:mode==='validation'?'invalid_request_error':'rate_limit_error',message:mode==='validation'?'Invalid effort parameter':mode==='credits'?'Fable requires usage credits.':'Usage limit reached'}});});
+ addProvider('relay',{type:'api',baseUrl:upstream,apiKey:'fixture'},fixture.claude);
+ app=await start(binary,fixture,['--service']);await until(async()=>(await app.call('/health')).ok,'gateway startup');
+ const request=()=>app.call('/claude/v1/messages',{model:'claude-opus-test',messages:[{role:'user',content:'hello'}]}, {},fixture.claudeToken);
+ for(let n=0;n<2;n++){const response=await request();assert.equal(response.status,400);assert.match(await response.text(),/Invalid effort parameter/);}
+ assert.equal(calls,2);
+ mode='quota';const rejected=await request();assert.equal(rejected.status,429);await rejected.text();
+ const blocked=await request();assert.equal(blocked.status,400);assert.match(await blocked.text(),/cooling down/);assert.equal(calls,3);
+ activate('relay',fixture.claude);mode='credits';
+ const credits=await request();assert.equal(credits.status,400);const detail=await credits.json();assert.match(detail.error.message,/requires usage credits/);assert.equal(detail.error.attempts[0].status,429);
+});
+
 test('native gateway enriches new API model efforts from the matching Codex and preserves explicit upstream capabilities', { skip: !binary || process.platform === 'win32', timeout: 30000 }, async t => {
  const fixture=roots(t);let app;t.after(async()=>{await app?.close();fixture.close();});
  const helper=path.join(fixture.root,'codex-helper');fs.writeFileSync(helper,"#!/bin/sh\nprintf 'codex-cli 0.171.0\\n'\n",{mode:0o755});

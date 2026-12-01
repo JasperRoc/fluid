@@ -801,6 +801,9 @@ test('subscription quota rings, purchased credits, stale data and image access e
   }, uiState);
   const plus = page.locator('.provider[data-alias="plus"]'), pro = page.locator('.provider[data-alias="pro"]'), credits = page.locator('.provider[data-alias="credits"]');
   await plus.waitFor();
+  assert.equal(await plus.locator('.refresh-quota').count(), 0);
+  assert.equal(await plus.locator('.reset-quota').count(), 1);
+  assert.equal(await plus.locator('.reset-quota use').getAttribute('href'), 'assets/ui.svg#refresh');
   assert.equal(await plus.locator('.quota-ring').count(), 1); assert.equal(await plus.locator('.quota-segment').count(), 2); assert.equal(await pro.locator('.quota-segment').count(), 1);
   const sizes = await page.locator('.provider').evaluateAll(rows => rows.map(row => ({ width: row.getBoundingClientRect().width, height: row.getBoundingClientRect().height })));
   assert.ok(sizes.every(size => Math.abs(size.width - sizes[0].width) < 1 && Math.abs(size.height - sizes[0].height) < 1), 'API and subscription rows have identical dimensions: ' + JSON.stringify(sizes));
@@ -1252,14 +1255,14 @@ test('zero quota uses an outlined warning icon; Go, plan tiers, purchased credit
   await page.screenshot({ path: path.join(project, '.desktop-test', 'sidebar-zero-quota-0.5.17-zh-dark.png'), animations: 'disabled' });
 });
 
-test('quota refresh shows progress, success and failures separately from reset cards', { skip: !enabled, timeout: 45000 }, async t => {
+test('Claude quota refresh shows progress, success and failures while Codex keeps one reset-card button', { skip: !enabled, timeout: 45000 }, async t => {
   const { app, page } = await launch(t);
   await app.evaluate(({ ipcMain, BrowserWindow, powerMonitor }) => {
     powerMonitor.emit('lock-screen');
-    const state = { client: 'codex', running: true, active: 'personal', providers: [{ alias: 'personal', type: 'account', active: true,
+    const state = { client: 'claude', running: true, active: 'personal', providers: [{ alias: 'personal', type: 'account', active: true,
       usage: { status: 'ready', data: { plan: 'plus', fiveHour: { remaining: 75 }, weekly: { remaining: 40 }, credits: 0 } } }],
       language: 'en', theme: 'light', dark: false, version: '0.1.2', update: { phase: 'idle' } };
-    globalThis.quotaCalls = 0;
+    globalThis.quotaCalls = 0; globalThis.quotaState = state;
     ipcMain.removeHandler('fluid:call');
     ipcMain.handle('fluid:call', (_event, action) => {
       if (action === 'refresh-usage') {
@@ -1274,7 +1277,7 @@ test('quota refresh shows progress, success and failures separately from reset c
   const refresh = page.locator('[data-alias="personal"] .refresh-quota'), reset = page.locator('[data-alias="personal"] .reset-quota');
   await refresh.waitFor();
   assert.equal(await refresh.locator('use').getAttribute('href'), 'assets/ui.svg#refresh');
-  assert.equal(await reset.locator('use').getAttribute('href'), 'assets/ui.svg#reset-card');
+  assert.equal(await reset.count(), 0);
   await refresh.click();
   await page.locator('.refresh-quota.loading[aria-busy="true"]').waitFor();
   assert.equal(await refresh.isDisabled(), true);
@@ -1288,6 +1291,11 @@ test('quota refresh shows progress, success and failures separately from reset c
   await app.evaluate(() => globalThis.finishQuota(true));
   await page.locator('#error').filter({ hasText: 'Unable to refresh quota' }).waitFor();
   assert.equal(await refresh.isDisabled(), false); assert.equal(await refresh.getAttribute('aria-busy'), 'false');
+  await app.evaluate(({ BrowserWindow }) => { globalThis.quotaState.client = 'codex'; BrowserWindow.getAllWindows()[0].webContents.send('fluid:changed', globalThis.quotaState); });
+  await reset.waitFor();
+  assert.equal(await refresh.count(), 0);
+  assert.equal(await reset.locator('use').getAttribute('href'), 'assets/ui.svg#refresh');
+  assert.equal(await reset.getAttribute('aria-label'), 'Reset cards');
   await reset.click();
   await page.locator('#reset-status').filter({ hasText: '1 available reset cards' }).waitFor();
   assert.equal(await page.locator('#reset-confirm').isDisabled(), true);

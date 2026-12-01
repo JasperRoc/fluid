@@ -194,13 +194,15 @@ function renderProviders() {
     identity.append(node('strong', provider.alias), detail); row.append(identity);
     if (provider.type === 'account' && provider.enabled !== false) {
       row.append(quotaDisplay(provider));
+    }
+    if (provider.type === 'account' && state.client === 'claude' && provider.enabled !== false) {
       const phase = quotaRefreshes.get(`${state.client}/${provider.alias}`), loading = phase === 'loading' || !!provider.usage?.refreshing;
       const refresh = button('', () => refreshQuota(provider.alias), `icon-button refresh-quota${loading ? ' loading' : ''}`); refresh.append(icon(phase === 'done' ? 'check' : 'refresh'));
       refresh.disabled = loading; refresh.setAttribute('aria-busy', String(loading));
       refresh.title = t(loading ? 'quotaLoading' : phase === 'done' ? 'quotaRefreshed' : 'refreshQuota'); refresh.setAttribute('aria-label', refresh.title); row.append(refresh);
     }
     if (provider.type === 'account' && state.client !== 'claude' && provider.enabled !== false) {
-      const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('reset-card'));
+      const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('refresh'));
       reset.title = t('resetQuota'); reset.setAttribute('aria-label', t('resetQuota')); row.append(reset);
     }
     if (provider.needsLogin) row.append(button(t('signIn'), () => startLogin(provider.alias)));

@@ -20,6 +20,10 @@ if (JSON.parse(fs.readFileSync(path.join(crate, 'tauri.conf.json'), 'utf8')).ver
     !fs.readFileSync(path.join(crate, 'Cargo.toml'), 'utf8').includes(`version = "${nativeVersion}"`)) {
   throw new Error('The npm, Rust and Tauri versions must match after normalizing the public version to SemVer.');
 }
+// Windows resources have only four numeric words. Keep their installer revision
+// separate from the public version, which can contain more components.
+const bundleVersion = platform === 'win'
+  ? JSON.parse(fs.readFileSync(path.join(crate, 'tauri.windows.conf.json'), 'utf8')).version : nativeVersion;
 
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options });
 run(process.execPath, [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')]);
@@ -62,7 +66,7 @@ const destination = path.join(root, 'dist', `native-${version}`);
 fs.mkdirSync(destination, { recursive: true });
 function copyBundle(kind, extension) {
   const folder = path.join(bundles, kind);
-  const file = fs.readdirSync(folder).find(name => name.startsWith(`fluid_${nativeVersion}_`) && name.endsWith(extension));
+  const file = fs.readdirSync(folder).find(name => name.startsWith(`fluid_${bundleVersion}_`) && name.endsWith(extension));
   if (!file) throw new Error(`Missing native release bundle for ${target}.`);
   fs.copyFileSync(path.join(folder, file), path.join(destination, `fluid-${version}-${platform}-${arch}${extension}`));
 }

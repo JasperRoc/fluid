@@ -11,6 +11,8 @@ $env:CLAUDE_CONFIG_DIR = Join-Path $root 'claude'
 $env:SWITCH_CLAUDE_DESKTOP_HOME = Join-Path $root 'desktop'
 $env:SWITCH_PORT = '38173'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$nativeVersion = (Get-Content rust/desktop/tauri.windows.conf.json -Raw | ConvertFrom-Json).version
+$numericVersion = $nativeVersion.Replace('+', '.')
 $state = Join-Path $env:SWITCH_HOME 'state.json'
 $receipt = Join-Path $env:SWITCH_HOME 'updates\pending.json'
 $file = Join-Path $env:CODEX_HOME 'config.toml'
@@ -18,8 +20,14 @@ $exe = Join-Path $install 'fluid.exe'
 $original = "# fixture" + [char]10 + 'model="fixture"' + [char]10
 $token = 'fixture-loopback-token'
 try {
+    if ((Get-Item $Installer).VersionInfo.ProductVersion -cne $nativeVersion) { throw 'The installer version does not match the Windows package revision.' }
+    $info = (Get-Item $Installer).VersionInfo
+    if ("$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)" -cne $numericVersion) {
+        throw 'The installer numeric version lost its Windows package revision.'
+    }
     $setup = Start-Process -FilePath $Installer -ArgumentList "/S /D=$install" -Wait -PassThru
     if ($setup.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'NSIS installation failed.' }
+    if ((Get-Item $exe).VersionInfo.ProductVersion -cne $nativeVersion) { throw 'The installed executable has an incorrect package version.' }
     New-Item -Force -ItemType Directory (Split-Path $receipt), $env:CODEX_HOME | Out-Null
     [IO.File]::WriteAllText($file, $original)
     @{version = 1; token = $token; active = 'test'; providers = @{test = @{type = 'api'; baseUrl = 'http://127.0.0.1:1/v1'; apiKey = 'fixture'}}} |
@@ -43,6 +51,7 @@ try {
     foreach ($resource in 'node.exe', 'desktop/worker.js', 'package.json') {
         if (!(Test-Path (Join-Path $worker $resource))) { throw "Missing installed worker resource $resource." }
     }
+    if ((Get-Content (Join-Path $worker 'package.json') -Raw | ConvertFrom-Json).version -cne $version) { throw 'The installed application has an incorrect public version.' }
     $stderr = Join-Path $root 'startup.stderr'
     $app = Start-Process -FilePath $exe -ArgumentList '--hidden' -WorkingDirectory $install `
         -RedirectStandardError $stderr -RedirectStandardOutput (Join-Path $root 'startup.stdout') -PassThru

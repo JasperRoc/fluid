@@ -20,14 +20,23 @@ export const claudeSubscriptionsPending = () => active.size > 0;
 export function closeClaudeSubscriptions() { for (const close of active) close(); }
 
 // The official client owns subscription inference. No client identity is fabricated.
-export async function claudeSubscriptionResponse({ root, provider, payload, signal, binary = claudeBinary(), spawnImpl = spawn, env = process.env }: {
+export async function claudeSubscriptionResponse({ root, provider, payload, signal, binary = claudeBinary({ preferBundled: true }), spawnImpl = spawn, env = process.env }: {
   root: string; provider: AccountProvider; payload; signal?: AbortSignal; binary?: string; spawnImpl?: typeof spawn; env?: NodeJS.ProcessEnv;
 }): Promise<Response> {
-  if (payload.tools?.length || payload.tool_choice || payload.temperature != null || payload.top_p != null || payload.top_k != null || payload.stop_sequences?.length || payload.output_config?.format)
-    return failure(400, 'This Claude subscription bridge supports chat and attachments. Configure a compatible API provider for tools or sampling parameters.');
-  const messages = payload.messages;
+  if (payload.temperature != null || payload.top_p != null || payload.top_k != null || payload.stop_sequences?.length || payload.output_config?.format)
+    return failure(400, 'Configure a compatible API provider for these sampling parameters or structured output.');
+  const tools = payload.tool_choice?.type === 'none' ? [] : payload.tools || [];
+  if (!Array.isArray(tools) || tools.some(tool => typeof tool.name !== 'string' || !tool.input_schema || tool.type && tool.type !== 'custom'))
+    return failure(400, 'This subscription request requires tools supplied by the client. Configure an API provider for server tools.');
+  const toolNames = new Map(tools.map((tool, index) => [`mcp__fluid__tool${index}`, tool.name]));
+  const upstreamName = name => [...toolNames].find(([, original]) => original === name)?.[0] || name;
+  const blockForClient = ({ cache_control, ...block }) => ({ ...block,
+    ...(block.type === 'tool_use' ? { name: upstreamName(block.name) } : {}),
+    ...(block.type === 'tool_result' && Array.isArray(block.content) ? { content: block.content.map(blockForClient) } : {}) });
+  const messageForClient = message => ({ ...message, content: Array.isArray(message.content) ? message.content.map(blockForClient) : message.content });
+  const messages = Array.isArray(payload.messages) ? payload.messages.map(message => message.role === 'system' ? { ...message, role: 'user' } : message) : payload.messages;
   if (!Array.isArray(messages) || !messages.length || messages.at(-1)?.role !== 'user') return failure(400, 'Claude subscription chat requires a final user message.');
-  if (messages.some(message => !['user', 'assistant'].includes(message.role) || Array.isArray(message.content) && message.content.some(block => !['text', 'image', 'document', 'thinking', 'redacted_thinking'].includes(block.type))))
+  if (messages.some(message => !['user', 'assistant'].includes(message.role) || Array.isArray(message.content) && message.content.some(block => !['text', 'image', 'document', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result'].includes(block.type))))
     return failure(400, 'This conversation contains blocks unsupported by the Claude subscription bridge. Use a compatible API provider.');
   if (payload.system && typeof payload.system !== 'string' && (!Array.isArray(payload.system) || payload.system.some(block => block.type !== 'text')))
     return failure(400, 'This system prompt requires a compatible API provider.');
@@ -40,12 +49,15 @@ export async function claudeSubscriptionResponse({ root, provider, payload, sign
   fs.chmodSync(directory, 0o700);
   const session = randomUUID();
   let parent = null;
-  const history = messages.slice(0, -1).map(message => {
+  // Resume with tool results already paired. Otherwise Claude Code repairs the
+  // trailing tool call before reading stdin and discards the caller's result.
+  const hasToolResults = messages.at(-1).content?.some?.(block => block.type === 'tool_result');
+  const history = (hasToolResults ? messages : messages.slice(0, -1)).map(message => {
     const uuid = randomUUID(), entry = { type: message.role, uuid, parentUuid: parent, sessionId: session,
       timestamp: new Date().toISOString(), cwd: directory, isSidechain: false,
-      message: message.role === 'assistant' ? { ...message, id: `msg_${uuid}`, type: 'message', model: payload.model,
-        content: typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content,
-        stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } : message };
+      message: message.role === 'assistant' ? { ...messageForClient(message), id: `msg_${uuid}`, type: 'message', model: payload.model,
+        content: typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : messageForClient(message).content,
+        stop_reason: message.content?.some?.(block => block.type === 'tool_use') ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } : messageForClient(message) };
     parent = uuid; return JSON.stringify(entry);
   });
   const args = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages',
@@ -67,11 +79,31 @@ export async function claudeSubscriptionResponse({ root, provider, payload, sign
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(payload.max_tokens || 4096),
     ...(payload.thinking?.type === 'disabled' ? { MAX_THINKING_TOKENS: '0' } : payload.thinking?.budget_tokens ? { MAX_THINKING_TOKENS: String(payload.thinking.budget_tokens) } : {}) });
   let child: ReturnType<typeof spawn>, lines: ReturnType<typeof createInterface>, ended = false, started = false, finished = false;
+  // Expose schemas to the official client, but hand tool calls back to the outer
+  // client. This server never executes tools or acknowledges a tool result.
+  const mcpToken = randomBytes(24).toString('hex');
+  const mcp = tools.length ? http.createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${mcpToken}`) { res.writeHead(401).end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    const chunks = []; let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > 1024 * 1024) { res.writeHead(413).end(); return; } chunks.push(chunk); }
+    let request;
+    try { request = JSON.parse(Buffer.concat(chunks).toString()); } catch { res.writeHead(400).end(); return; }
+    if (request.id == null) { res.writeHead(202).end(); return; }
+    const result = request.method === 'initialize' ? { protocolVersion: request.params?.protocolVersion || '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fluid', version: '1.0.0' } }
+      : request.method === 'tools/list' ? { tools: tools.map((tool, index) => ({ name: `tool${index}`, description: `${tool.name}: ${tool.description || ''}`, inputSchema: tool.input_schema })) } : null;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: request.id,
+      ...(result ? { result } : { error: { code: -32601, message: 'Tool execution belongs to the requesting client.' } }) }));
+  }) : null;
+  if (mcp) {
+    await new Promise<void>((resolve, reject) => { mcp.once('error', reject); mcp.listen(0, '127.0.0.1', resolve); });
+    args[args.indexOf('--mcp-config') + 1] = JSON.stringify({ mcpServers: { fluid: { type: 'http', url: `http://127.0.0.1:${(mcp.address() as import('node:net').AddressInfo).port}`, headers: { Authorization: `Bearer ${mcpToken}` } } } });
+  }
   let timeout: ReturnType<typeof setTimeout>;
   let finalMessage;
   let cancel = () => {};
   const abort = () => cancel();
-  const cleanup = () => { clearTimeout(timeout); signal?.removeEventListener('abort', abort); lines?.close(); child?.kill(); };
+  const cleanup = () => { clearTimeout(timeout); signal?.removeEventListener('abort', abort); mcp?.closeAllConnections(); mcp?.close(); lines?.close(); child?.kill(); };
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       cancel = () => { if (!ended) { ended = true; controller.error(signal?.reason || new Error('Claude request cancelled.')); } cleanup(); };
@@ -92,14 +124,19 @@ export async function claudeSubscriptionResponse({ root, provider, payload, sign
           let item; try { item = JSON.parse(line); } catch { return; }
           if (item.type === 'stream_event' && !item.parent_tool_use_id) {
             const value = item.event;
+            if (value?.type === 'content_block_start' && value.content_block?.type === 'tool_use') {
+              const name = toolNames.get(value.content_block.name);
+              if (!name) { fail('The subscription client requested an unknown tool.', 400); return; }
+              value.content_block.name = name;
+            }
             if (value?.type === 'message_start') started = true;
             if (started && value?.type) write(value);
             if (value?.type === 'message_stop') { finished = true; end(); }
           } else if (item.type === 'assistant' && !item.parent_tool_use_id) finalMessage = item.message;
           else if (item.type === 'result') {
             if (item.is_error) {
-              const text = String(item.result || 'Claude subscription inference failed.').replaceAll(token, '[redacted]').slice(0, 500);
-              fail(text, item.api_error_status || 400);
+              const text = String(item.result || item.errors?.join('\n') || finalMessage?.content?.filter(block => block.type === 'text').map(block => block.text).join('\n') || 'Claude subscription inference failed.').replaceAll(token, '[redacted]').slice(0, 500);
+              fail(text, Number(/API Error:\s*(\d{3})/.exec(text)?.[1]) || item.api_error_status || 400);
             } else if (!started && finalMessage) {
               write({ type: 'message_start', message: { ...finalMessage, content: [] } });
               for (const [index, block] of finalMessage.content.entries()) {
@@ -110,7 +147,7 @@ export async function claudeSubscriptionResponse({ root, provider, payload, sign
             } else if (!finished) fail('The official Claude Code client returned no completed message.');
           }
         });
-        child.stdin.end(JSON.stringify({ type: 'user', message: messages.at(-1) }) + '\n');
+        child.stdin.end(JSON.stringify({ type: 'user', message: hasToolResults ? { role: 'user', content: 'Continue from the tool results above.' } : messageForClient(messages.at(-1)) }) + '\n');
         timeout = setTimeout(() => fail('Claude subscription inference timed out.'), 10 * 60000);
       } catch { fail('Unable to start the official Claude Code client.'); fs.rmSync(directory, { recursive: true, force: true }); }
     },
@@ -132,9 +169,11 @@ export async function claudeSubscriptionResponse({ root, provider, payload, sign
       if (delta.type === 'text_delta') block.text = (block.text || '') + delta.text;
       if (delta.type === 'thinking_delta') block.thinking = (block.thinking || '') + delta.thinking;
       if (delta.type === 'signature_delta') block.signature = (block.signature || '') + delta.signature;
+      if (delta.type === 'input_json_delta') block.partial_json = (block.partial_json || '') + delta.partial_json;
     }
     if (item.type === 'message_delta') { usage = { ...usage, ...item.usage }; stopReason = item.delta.stop_reason || stopReason; }
   }
+  for (const block of content) if (block?.partial_json !== undefined) { block.input = JSON.parse(block.partial_json || '{}'); delete block.partial_json; }
   return message ? Response.json({ ...message, content, usage, stop_reason: stopReason }) : failure(502, 'Claude returned no message.');
 }
 
