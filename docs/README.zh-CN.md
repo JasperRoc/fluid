@@ -50,10 +50,15 @@ fd work
 | 添加 API | `fd add api <alias>` | `fd cc add api <alias>` |
 | 编辑 | `fd edit <alias>` | `fd cc edit <alias>` |
 | 删除 | `fd rm <alias>` | `fd cc rm <alias>` |
+| 停用 | `fd disable <alias>` | `fd cc disable <alias>` |
+| 启用 | `fd enable <alias>` | `fd cc enable <alias>` |
 | 查看 | `fd ls` | `fd cc ls` |
 | 排序 | `fd order` | `fd cc order` |
+| 选择并同步会话 | `fd sync session` | `fd cc sync session` |
 
-`order` 打开键盘排序界面，`ls` 显示优先级及当前服务商。更新用 `fd update`，彻底卸载并恢复客户端设置用 `fd uninstall`，帮助用 `fd help`。安装时自动配置 Bash／Zsh 补全。若已安装同名文件搜索工具 `fd`，安装器会提示处理冲突，不会覆盖它。
+`order` 打开键盘排序界面，`ls` 显示优先级、停用状态及当前服务商。`fd sync set up` 配置共用的 SSH／WebDAV 会话存储。更新用 `fd update`，彻底卸载并恢复客户端设置用 `fd uninstall`，帮助用 `fd -h`、`fd --help` 或 `fd help`。
+
+Linux 安装器会配置 Bash／Zsh 补全。安装后重新打开终端，输入 `fd ` 再按两次 Tab 查看命令；`fd cc `、`fd disable `、`fd sync set ` 会补全对应参数。补全缺失时运行 `fd completion install`；当前终端可执行 `eval "$(fd completion zsh)"` 加载（Bash 改用 `bash`）。若已安装同名文件搜索工具 `fd`，安装器会提示处理冲突，不会覆盖它。
 
 ### ✨ 看得见的流畅
 

@@ -50,10 +50,15 @@ Upgrading an existing installation? Quit it normally first and keep a separate b
 | Add API | `fd add api <alias>` | `fd cc add api <alias>` |
 | Edit | `fd edit <alias>` | `fd cc edit <alias>` |
 | Remove | `fd rm <alias>` | `fd cc rm <alias>` |
+| Disable | `fd disable <alias>` | `fd cc disable <alias>` |
+| Enable | `fd enable <alias>` | `fd cc enable <alias>` |
 | List | `fd ls` | `fd cc ls` |
 | Reorder | `fd order` | `fd cc order` |
+| Select and sync sessions | `fd sync session` | `fd cc sync session` |
 
-`order` opens a keyboard editor. `ls` shows priority and the selected provider. `fd update` updates; `fd uninstall` restores client settings and removes fluid; `fd help` shows help. Bash and Zsh completion are installed automatically. If you already use the file-search tool named `fd`, the installer asks you to resolve the name conflict rather than overwriting it.
+`order` opens a keyboard editor. `ls` shows priority, disabled providers and the selection. `fd sync set up` configures the shared SSH/WebDAV session storage. `fd update` updates; `fd uninstall` restores client settings and removes fluid; `fd -h`, `fd --help` and `fd help` show help.
+
+The Linux installer configures Bash/Zsh completion. Reopen the terminal after installation, then type `fd ` followed by Tab twice to list commands; `fd cc `, `fd disable ` and `fd sync set ` complete their own arguments. To repair completion, run `fd completion install`. Load it into the current terminal with `eval "$(fd completion zsh)"` (use `bash` for Bash). If you already use the file-search tool named `fd`, the installer asks you to resolve the name conflict rather than overwriting it.
 
 ### ✨ Make it yours
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
@@ -10,7 +11,9 @@ import { claudeHome, startClaudeLogin, removeClaudeLogin } from './claude-auth.j
 import { activateClaude, claudeCompactWindows, restoreClaude } from './claude-config.js';
 import { claudeFamilies, claudeModelEnvironment, type ClaudeModelMapping } from './claude-models.js';
 import { editOrder } from './order.js';
-import { candidates } from './completion.js';
+import { candidates, completionScript, installCompletion } from './completion.js';
+import { TaskSync } from './task-sync.js';
+import { syncCommand } from './cli-sync.js';
 import { updateTool } from './update.js';
 import { service } from './install.js';
 import { codexBinary } from './codex-binary.js';
@@ -21,20 +24,29 @@ const help = `fluid
   fd add api <alias>          添加 OpenAI 官方或第三方 API
   fd edit <alias>             修改 Codex 服务商
   fd rm <alias>               删除 Codex 服务商
+  fd disable <alias>          停用 Codex 服务商
+  fd enable <alias>           启用 Codex 服务商
   fd ls                      查看 Codex 服务商与优先级
   fd order                   用键盘调整 Codex 优先级
+  fd sync session            选择并同步 Codex 会话
 
   fd cc <alias>              切换 Claude 服务商
   fd cc add account <alias>  添加 Claude 订阅账号
   fd cc add api <alias>      添加 Anthropic 官方或第三方 API
   fd cc edit <alias>         修改 Claude 服务商
   fd cc rm <alias>           删除 Claude 服务商
+  fd cc disable <alias>      停用 Claude 服务商
+  fd cc enable <alias>       启用 Claude 服务商
   fd cc ls                   查看 Claude 服务商与优先级
   fd cc order                用键盘调整 Claude 优先级
+  fd cc sync session         选择并同步 Claude Code 会话
 
+  fd sync set up             配置共享的 SSH / WebDAV 会话存储
+  fd completion install      安装或修复 Bash / Zsh 命令补全
+  fd completion bash|zsh     输出补全脚本，供当前终端加载
   fd update                  更新 fluid
   fd uninstall               卸载 fluid 并恢复客户端设置
-  fd help                    显示帮助`;
+  fd -h, --help, help        显示帮助`;
 const args = process.argv.slice(2);
 const appRoot = home();
 const isClaude = args[0] === 'cc';
@@ -71,7 +83,26 @@ async function login(accountHome) {
 async function main() {
   if (process.env.FLUID_COMPLETION === '1') return console.log(candidates(process.argv.slice(2), appRoot).join('\n'));
   const [command, type, name] = args;
-  if (!command || command === 'help' && !isClaude && args.length === 1) return console.log(help);
+  if (!command || ['help', '-h', '--help'].includes(command) && args.length === 1) return console.log(help);
+  if (!isClaude && command === 'completion') {
+    if (args.length !== 2 || !['install', 'bash', 'zsh'].includes(type)) throw new Error('用法：fd completion install|bash|zsh');
+    if (type !== 'install') return console.log(completionScript(type));
+    installCompletion();
+    return console.log('已配置 Bash / Zsh 补全。重新打开终端，或在当前终端执行 eval "$(fd completion zsh)"（Bash 改用 bash）。');
+  }
+  if (command === 'sync') {
+    if (!(args.length === 2 && ['session', 'setup'].includes(type) || args.length === 3 && type === 'set' && name === 'up'))
+      throw new Error(`用法：${prefix} sync session；配置存储用 fd sync set up`);
+    const sync = new TaskSync({ root: appRoot, client: isClaude ? 'claude' : 'codex', codexHome: path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')), claudeHome: claudeHome(), binary: codexBinary });
+    try { return await syncCommand(sync, type === 'session' ? 'session' : 'setup', ask, console.log); }
+    finally { await sync.close(); }
+  }
+  if (['enable', 'disable'].includes(command)) {
+    if (args.length !== 2) throw new Error(`用法：${prefix} ${command} <alias>`);
+    editProvider(type, { enabled: command === 'enable' }, root);
+    if (isClaude) connectClaude();
+    return console.log(`已${command === 'enable' ? '启用' : '停用'} ${type}；当前：${init(root).active || '尚未选择'}`);
+  }
   if (!isClaude && command === 'update' && args.length === 1) return updateTool(appRoot);
   if (!isClaude && command === 'uninstall' && args.length === 1) {
     if ((await ask('将删除 fluid 保存的账号、密钥和缓存，恢复客户端连接。输入 yes 确认：')).toLowerCase() !== 'yes') return console.log('已取消');
@@ -157,7 +188,7 @@ async function main() {
     return;
   }
   if (args.length !== 1) throw new Error(`用法：${prefix} <alias>`);
-  if (['help', 'update', 'uninstall', 'cc'].includes(command) || !Object.hasOwn(init(root).providers, command)) throw new Error('未知命令或服务商；运行 fd help 查看用法');
+  if (['help', 'update', 'uninstall', 'cc', 'completion'].includes(command) || !Object.hasOwn(init(root).providers, command)) throw new Error('未知命令或服务商；运行 fd -h 查看用法');
   activate(aliasName(command), root);
   if (isClaude) connectClaude();
   console.log(`已切换至 ${command}；新模型请求生效，进行中的请求不受影响`);

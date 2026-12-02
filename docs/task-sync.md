@@ -40,6 +40,15 @@ Conversation history, Git commit/state, staged and unstaged changes, and eligibl
 
 Background checks run every 30 seconds while fluid is running and pause during sleep. Verified encrypted index files are cached; remote listings still detect new versions and deletions. First transfer depends on project size and network speed.
 
+## Command line
+
+Run `fd sync set up` to configure SSH/WebDAV interactively. Credentials and the shared encryption passphrase use hidden input; settings are shared with the desktop app.
+
+- `fd sync session` lists Codex sessions, accepts the session numbers to synchronize, and runs a sync immediately.
+- `fd cc sync session` does the same for Claude Code. Each client keeps its own selections.
+
+Separate numbers with commas, leave the answer blank to keep the current selection, or enter `-` to pause all local sessions while retaining their remote copies. Noninteractive runs use saved selections and synchronize once; they do not select all local sessions. Shared remote sessions restore according to the existing sync rules. Resolve conflicts in the desktop app. After the command exits, the running Fluid service handles periodic background sync.
+
 ## Limits & fixes
 
 Git is required. Git submodules and complete execution environments are not migrated. Limits: 128 MiB Git/history/working data per category, 32 MiB per attachment or untracked file, 256 MiB encrypted package. Ignored files stay local; avoid committing secrets. Projects restore under `~/fluid-projects` unless already mapped.

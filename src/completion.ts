@@ -10,9 +10,12 @@ export function candidates(words: string[], root: string, scoped = false) {
   try { aliases = providerOrder(readState(root)); } catch { /* Completion works before setup. */ }
   const prefix = words.at(-1) || '', before = words.slice(0, -1);
   let options: string[] = [];
-  if (!before.length) options = ['add', 'edit', 'rm', 'ls', 'order', ...(!scoped ? ['cc', 'update', 'uninstall', 'help'] : []), ...aliases];
+  if (!before.length) options = ['add', 'edit', 'rm', 'ls', 'order', 'enable', 'disable', 'sync', ...(!scoped ? ['cc', 'completion', 'update', 'uninstall'] : []), 'help', '-h', '--help', ...aliases];
   else if (before.length === 1 && before[0] === 'add') options = ['account', 'api'];
-  else if (before.length === 1 && ['edit', 'rm'].includes(before[0])) options = aliases;
+  else if (before.length === 1 && ['edit', 'rm', 'enable', 'disable'].includes(before[0])) options = aliases;
+  else if (before.length === 1 && before[0] === 'sync') options = ['session', 'set', 'setup'];
+  else if (before.length === 2 && before[0] === 'sync' && before[1] === 'set') options = ['up'];
+  else if (!scoped && before.length === 1 && before[0] === 'completion') options = ['install', 'bash', 'zsh'];
   return options.filter(option => option.startsWith(prefix));
 }
 export function completionScript(shell) {
@@ -30,6 +33,7 @@ complete -F _fluid_complete fd
 _fluid_complete() {
   local -a candidates
   candidates=("\${(@f)$(FLUID_COMPLETION=1 command fd "\${words[@]:1:$((CURRENT - 1))}" 2>/dev/null)}")
+  (( \${#candidates[@]} )) || return 1
   compadd -- "\${candidates[@]}"
 }
 compdef _fluid_complete fd
@@ -41,11 +45,15 @@ const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 export function installCompletion(userHome = os.homedir(), zshHome = process.env.ZDOTDIR || userHome) {
   const dir = path.join(userPrefix(userHome), 'completions');
   fs.mkdirSync(dir, { recursive: true });
-  for (const [shell, rc] of [['bash', path.join(userHome, '.bashrc')], ['zsh', path.join(zshHome, '.zshrc')]]) {
+  // SSH login shells read the first available profile, not .bashrc itself.
+  const profile = ['.bash_profile', '.bash_login', '.profile'].map(name => path.join(userHome, name)).find(file => fs.existsSync(file)) || path.join(userHome, '.profile');
+  for (const [shell, rc] of [['bash', path.join(userHome, '.bashrc')], ['bash', profile], ['zsh', path.join(zshHome, '.zshrc')]]) {
     const file = path.join(dir, `${shell}.sh`);
     fs.writeFileSync(file, completionScript(shell));
     const original = fs.existsSync(rc) ? fs.readFileSync(rc, 'utf8') : '';
-    const block = `${start}\nexport PATH=${quote(path.join(userHome, '.local', 'bin'))}:"$PATH"\n[ -r ${quote(file)} ] && . ${quote(file)}\n${end}`;
+    const source = `[ -r ${quote(file)} ] && . ${quote(file)}`;
+    const load = rc === profile ? `if [ -n "\${BASH_VERSION:-}" ]; then\n  case $- in *i*) ${source} ;; esac\nfi` : source;
+    const block = `${start}\nexport PATH=${quote(path.join(userHome, '.local', 'bin'))}:"$PATH"\n${load}\n${end}`;
     const from = original.indexOf(start), to = original.indexOf(end, from);
     if (from >= 0 && to < 0) throw new Error(`Incomplete fluid completion block in ${rc}`);
     const result = from < 0 ? `${original}${original.endsWith('\n') || !original ? '' : '\n'}\n${block}\n`
@@ -55,7 +63,7 @@ export function installCompletion(userHome = os.homedir(), zshHome = process.env
   }
 }
 export function removeCompletion(userHome = os.homedir(), zshHome = process.env.ZDOTDIR || userHome) {
-  for (const rc of [path.join(userHome, '.bashrc'), path.join(zshHome, '.zshrc')]) {
+  for (const rc of ['.bashrc', '.bash_profile', '.bash_login', '.profile'].map(name => path.join(userHome, name)).concat(path.join(zshHome, '.zshrc'))) {
     if (!fs.existsSync(rc)) continue;
     const original = fs.readFileSync(rc, 'utf8'), from = original.indexOf(start), to = original.indexOf(end, from);
     if (from < 0) continue;
