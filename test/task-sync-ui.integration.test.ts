@@ -10,7 +10,7 @@ import { chromium } from 'playwright-core';
 const enabled = process.env.SWITCH_TEST_RENDERER === '1';
 const project = fileURLToPath(new URL('..', import.meta.url));
 
-test('session client menu aligns controls and supports keyboard, loading and theme changes', { skip: !enabled, timeout: 20000 }, async t => {
+async function rendererPage(t) {
   const server = http.createServer((request, response) => {
     const file = path.resolve(project, '.' + new URL(request.url, 'http://localhost').pathname);
     if (!file.startsWith(project)) { response.writeHead(404).end(); return; }
@@ -27,9 +27,77 @@ test('session client menu aligns controls and supports keyboard, loading and the
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 960, height: 780 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/desktop/index.html`);
+  fs.mkdirSync(path.join(project, '.desktop-test'), { recursive: true });
+  return page;
+}
+
+test('expired accounts open the original alias, recover in place and keep normal Codex controls', { skip: !enabled, timeout: 30000 }, async t => {
+  const page = await rendererPage(t);
+  await page.evaluate(async () => {
+    const state = {
+      client: 'codex', running: true, version: '0.1.2.2.3', language: 'zh-CN', theme: 'light', platform: 'win32', active: 'aos',
+      providers: [
+        { alias: 'aos', type: 'api', baseUrl: 'https://api.example.com/v1', active: true },
+        { alias: 'elias', type: 'account', needsLogin: true, usage: { status: 'signin' } },
+        { alias: 'work', type: 'account', usage: { status: 'ready', data: { plan: 'plus', fiveHour: { remaining: 70 }, weekly: { remaining: 42 } } } },
+      ],
+    };
+    window.calls = [];
+    window.fluid = {
+      last: state, onTab() {}, onShow() {}, retainWindow() {}, onChange(handler) { this.update = handler; },
+      async call(action, alias) {
+        window.calls.push([action, alias]);
+        if (action === 'login') state.login = { alias, phase: 'pending', message: 'Waiting', codeRequired: state.client === 'claude',
+          url: state.client === 'claude' ? 'https://claude.ai/oauth/authorize?test' : 'https://auth.openai.com/codex/device' };
+        return state;
+      },
+    };
+    await import('/desktop/renderer.js');
+  });
+  const row = page.locator('[data-alias="elias"]'), retry = row.locator('.reauthenticate');
+  for (const client of ['codex', 'claude']) {
+    const codex = client === 'codex';
+    await page.setViewportSize({ width: codex ? 960 : 740, height: 650 });
+    if (!codex) await page.evaluate(() => {
+      const state = window.fluid.last;
+      Object.assign(state, { client: 'claude', language: 'en', platform: 'darwin', theme: 'dark', dark: true, login: null });
+      state.providers[1].needsLogin = true; state.providers[1].usage = { status: 'signin' };
+      state.providers[2].usage.data.plan = 'pro';
+      window.fluid.update(state);
+    });
+    assert.equal(await row.locator('.login-expired').textContent(), codex ? '登录已过期' : 'Login expired');
+    assert.equal(await row.locator('.quota, .reset-quota').count(), 0);
+    assert.equal(await page.locator('.reauthenticate').count(), 1);
+    assert.equal(await page.locator('.reset-quota').count(), codex ? 1 : 0);
+    assert.equal(await row.evaluate(e => e.scrollWidth <= e.clientWidth), true);
+    await page.screenshot({ path: path.join(project, '.desktop-test', 'login-' + client + '.png'), animations: 'disabled' });
+    await retry.click();
+    assert.equal(await page.locator('#provider-dialog-title').textContent(), codex ? '重新登录' : 'Sign in again');
+    assert.equal(await page.locator('#provider-alias').inputValue(), 'elias');
+    assert.equal(await page.locator('#provider-alias').isDisabled(), true);
+    await page.waitForFunction(() => window.calls.at(-1)?.[0] === 'open-login');
+    assert.equal(await page.locator('#claude-code-field').isVisible(), !codex);
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([action]) => action === 'login').at(-1)), ['login', 'elias']);
+    await page.evaluate(() => {
+      const state = window.fluid.last;
+      state.login = { alias: 'elias', phase: 'complete', message: 'Signed in successfully.' };
+      state.providers[1].needsLogin = false; state.providers[1].usage = state.providers[2].usage;
+      window.fluid.update(state);
+    });
+    await page.click('#save-provider');
+    assert.equal(await retry.count(), 0);
+    assert.equal(await row.locator('.quota-ring').count(), 1);
+  }
+});
+
+test('session client menu aligns controls and supports keyboard, loading and theme changes', { skip: !enabled, timeout: 20000 }, async t => {
+  const page = await rendererPage(t);
   await page.evaluate(async () => {
     const { taskSyncUI } = await import('/desktop/task-sync.js');
-    const state = { client: 'codex', kind: 'ssh', url: 'fixture', configured: true, enabled: true, hasPassphrase: true, phase: 'idle', tasks: [] };
+    const state = { client: 'codex', kind: 'ssh', url: 'fixture', configured: true, enabled: true, hasPassphrase: true, phase: 'idle', tasks: [
+      { id: 'active', title: 'Current session', cwd: '/project', enabled: true, status: 'synced' },
+      { id: 'past', title: 'Previous session', cwd: '/archive', archived: true, enabled: true, status: 'synced' },
+    ] };
     window.syncCalls = [];
     window.syncUI = taskSyncUI({ language: () => document.documentElement.lang, call: async (action, payload) => {
       window.syncCalls.push([action, payload]);
@@ -46,7 +114,23 @@ test('session client menu aligns controls and supports keyboard, loading and the
   const boxes = await page.locator('#sync-client, #sync-refresh, #sync-now').evaluateAll(controls => controls.map(control => {
     const { y, height } = control.getBoundingClientRect(); return { y, height };
   }));
-  assert.ok(boxes.every(box => box.height === 36 && Math.abs(box.y - boxes[0].y) < 1));
+  assert.ok(boxes.every(box => box.height === 36 && Math.abs(box.y - boxes[0].y) < 1), JSON.stringify(boxes));
+  const archived = page.locator('#sync-show-archived'), titles = page.locator('.sync-task strong');
+  assert.equal(await archived.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(await titles.allTextContents(), ['Current session']);
+  await page.fill('#sync-search', 'Previous');
+  assert.deepEqual(await titles.allTextContents(), []);
+  assert.match(await page.locator('#sync-empty-text').textContent(), /archived/);
+  await archived.press('Space');
+  assert.deepEqual(await titles.allTextContents(), ['Previous session']);
+  assert.equal(await page.locator('.sync-task-toggle').getAttribute('aria-checked'), 'true');
+  await page.fill('#sync-search', '');
+  await page.click('#sync-refresh');
+  assert.deepEqual(await titles.allTextContents(), ['Current session', 'Previous session']);
+  assert.equal(await page.locator('.sync-task-archived').count(), 1);
+  await page.click('#sync-archive-label');
+  assert.deepEqual(await titles.allTextContents(), ['Current session']);
+  assert.equal(await page.evaluate(() => window.syncCalls.some(([action]) => action === 'sync-select')), false);
   await button.press('ArrowDown');
   assert.equal(await page.locator('[data-sync-client="codex"]').evaluate(option => option === document.activeElement), true);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
@@ -78,12 +162,18 @@ test('session client menu aligns controls and supports keyboard, loading and the
     assert.ok(layout.left >= 0 && layout.right <= layout.width && layout.scrollWidth === layout.width);
     assert.equal(layout.radius, '18px');
     assert.equal(await page.locator('[data-sync-client="claude"]').getAttribute('aria-checked'), 'true');
-    fs.mkdirSync(path.join(project, '.desktop-test'), { recursive: true });
     await page.locator('#sync-page').screenshot({ path: path.join(project, '.desktop-test', `sync-client-menu-${theme}.png`), animations: 'disabled' });
     await page.keyboard.press('Tab');
     assert.equal(await menu.isVisible(), false);
     assert.equal(await page.locator('#sync-refresh').evaluate(control => control === document.activeElement), true);
   }
+  await archived.click();
+  assert.equal(await page.locator('.sync-task-archived').textContent(), '已归档');
+  await page.locator('#sync-page').screenshot({ path: path.join(project, '.desktop-test', 'sync-archived.png'), animations: 'disabled' });
+  await page.click('#close-sync'); await page.click('#open-task-sync');
+  await page.locator('#sync-library').waitFor();
+  assert.equal(await archived.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(await titles.allTextContents(), ['Current session']);
   await button.click(); await page.click('#sync-storage-tab');
   assert.equal(await menu.isVisible(), false);
 });

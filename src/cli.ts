@@ -2,11 +2,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { home, init, aliasName, addProvider, editProvider, removeProvider, activate, baseURL, accountAuth, providerOrder, setOrder, type ProviderEdit } from './store.js';
+import { home, init, aliasName, addProvider, editProvider, removeProvider, activate, baseURL, accountSignedIn, providerOrder, setOrder, type ProviderEdit } from './store.js';
+import { createReauth } from './auth.js';
+import { listUsage, remainingQuota } from './subscription-usage.js';
 import { claudeHome, startClaudeLogin, removeClaudeLogin } from './claude-auth.js';
 import { activateClaude, claudeCompactWindows, restoreClaude } from './claude-config.js';
 import { claudeFamilies, claudeModelEnvironment, type ClaudeModelMapping } from './claude-models.js';
@@ -19,34 +20,36 @@ import { service } from './install.js';
 import { codexBinary } from './codex-binary.js';
 
 const help = `fluid
-  fd <alias>                  切换 Codex 服务商
-  fd add account <alias>      添加 Codex 订阅账号
-  fd add api <alias>          添加 OpenAI 官方或第三方 API
-  fd edit <alias>             修改 Codex 服务商
-  fd rm <alias>               删除 Codex 服务商
-  fd disable <alias>          停用 Codex 服务商
-  fd enable <alias>           启用 Codex 服务商
-  fd ls                      查看 Codex 服务商与优先级
-  fd order                   用键盘调整 Codex 优先级
-  fd sync session            选择并同步 Codex 会话
+  fd <alias>                       切换 Codex 服务商
+  fd add account <alias>           添加 Codex 订阅账号
+  fd add api <alias>               添加 OpenAI 官方或第三方 API
+  fd edit <alias>                  修改 Codex 服务商
+  fd rm <alias>                    删除 Codex 服务商
+  fd disable <alias>               停用 Codex 服务商
+  fd enable <alias>                启用 Codex 服务商
+  fd reload <alias>                重新登录 Codex 订阅账号
+  fd ls                            查看 Codex 优先级、登录状态与剩余额度
+  fd order                         用键盘调整 Codex 优先级
+  fd sync session [--archived]     选择并同步 Codex 会话，可显示已归档会话
 
-  fd cc <alias>              切换 Claude 服务商
-  fd cc add account <alias>  添加 Claude 订阅账号
-  fd cc add api <alias>      添加 Anthropic 官方或第三方 API
-  fd cc edit <alias>         修改 Claude 服务商
-  fd cc rm <alias>           删除 Claude 服务商
-  fd cc disable <alias>      停用 Claude 服务商
-  fd cc enable <alias>       启用 Claude 服务商
-  fd cc ls                   查看 Claude 服务商与优先级
-  fd cc order                用键盘调整 Claude 优先级
-  fd cc sync session         选择并同步 Claude Code 会话
+  fd cc <alias>                    切换 Claude 服务商
+  fd cc add account <alias>        添加 Claude 订阅账号
+  fd cc add api <alias>            添加 Anthropic 官方或第三方 API
+  fd cc edit <alias>               修改 Claude 服务商
+  fd cc rm <alias>                 删除 Claude 服务商
+  fd cc disable <alias>            停用 Claude 服务商
+  fd cc enable <alias>             启用 Claude 服务商
+  fd cc reload <alias>             重新登录 Claude 订阅账号
+  fd cc ls                         查看 Claude 优先级、登录状态与剩余额度
+  fd cc order                      用键盘调整 Claude 优先级
+  fd cc sync session [--archived]  选择并同步 Claude Code 会话，可显示已归档会话
 
-  fd sync set up             配置共享的 SSH / WebDAV 会话存储
-  fd completion install      安装或修复 Bash / Zsh 命令补全
-  fd completion bash|zsh     输出补全脚本，供当前终端加载
-  fd update                  更新 fluid
-  fd uninstall               卸载 fluid 并恢复客户端设置
-  fd -h, --help, help        显示帮助`;
+  fd sync set up                   配置共享的 SSH / WebDAV 会话存储
+  fd completion install            安装或修复 Bash / Zsh 命令补全
+  fd completion bash|zsh           输出补全脚本，供当前终端加载
+  fd update                        更新 fluid
+  fd uninstall                     卸载 fluid 并恢复客户端设置
+  fd -h, --help, help              显示帮助`;
 const args = process.argv.slice(2);
 const appRoot = home();
 const isClaude = args[0] === 'cc';
@@ -58,27 +61,42 @@ const connectClaude = () => {
   if (!Object.keys(state.providers).length) return restoreClaude(path.join(appRoot, 'claude-session.json'));
   activateClaude(appRoot, claudeHome(), Number(process.env.SWITCH_PORT || 18345), state.token, claudeModelEnvironment(state.providers[state.active]), claudeCompactWindows(state.providers[state.active]));
 };
-async function ask(label, secret = false) {
+async function ask(label, secret = false, signal?: AbortSignal) {
   if (!process.stdin.isTTY) throw new Error('添加配置需要交互终端；请勿把密钥作为命令行参数');
   const output = secret ? new Writable({ write(_chunk, _encoding, done) { done(); } }) : process.stdout;
   if (secret) process.stdout.write(label);
   const rl = createInterface({ input: process.stdin, output, terminal: true });
-  try { return (await rl.question(secret ? '' : label)).trim(); }
+  const cancel = new AbortController();
+  rl.once('SIGINT', () => cancel.abort());
+  rl.once('close', () => cancel.abort());
+  try { return (await rl.question(secret ? '' : label, { signal: signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal })).trim(); }
+  catch (error) { if (error.name === 'AbortError') throw new Error('已取消输入'); throw error; }
   finally { rl.close(); if (secret) process.stdout.write('\n'); }
 }
-function codex(args, env = process.env) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.platform === 'linux' ? codexBinary() : process.env.SWITCH_CODEX_BIN || 'codex', args, { env, stdio: 'inherit' });
-    child.on('error', reject);
-    child.on('exit', (code, signal) => resolve(code ?? (signal ? 130 : 1)));
-  });
-}
-async function login(accountHome) {
-  fs.mkdirSync(accountHome, { recursive: true, mode: 0o700 });
-  const code = await codex(['-c', 'cli_auth_credentials_store="file"', 'login', '--device-auth'], { ...process.env, CODEX_HOME: accountHome });
-  if (code) throw new Error(`Codex 登录失败 (${code})`);
-  accountAuth({ accountHome });
-  fs.chmodSync(path.join(accountHome, 'auth.json'), 0o600);
+async function login(accountHome: string) {
+  console.log(`正在准备 ${isClaude ? 'Claude' : 'Codex'} 官方登录…`);
+  if (isClaude) {
+    const task = startClaudeLogin({ directory: accountHome });
+    process.once('SIGINT', task.cancel);
+    try {
+      await task.ready;
+      if (task.url) {
+        console.log(task.url);
+        const input = new AbortController();
+        task.completed.then(() => input.abort());
+        task.submit(await ask('Claude 官方页面中的授权码（隐藏输入）：', true, input.signal));
+      }
+      if (!await task.completed) throw new Error(task.message);
+    } finally { process.off('SIGINT', task.cancel); task.cancel(); }
+    return;
+  }
+  const manager = createReauth({ binary: codexBinary });
+  process.once('SIGINT', manager.close);
+  try {
+    const task = manager.start({ accountHome }, ({ url, code }) => console.log(`请打开 ${url} 并输入验证码 ${code}`));
+    const result = await task.completed;
+    if (!result.success) throw new Error(result.message);
+  } finally { process.off('SIGINT', manager.close); manager.close(); }
 }
 async function main() {
   if (process.env.FLUID_COMPLETION === '1') return console.log(candidates(process.argv.slice(2), appRoot).join('\n'));
@@ -91,11 +109,22 @@ async function main() {
     return console.log('已配置 Bash / Zsh 补全。重新打开终端，或在当前终端执行 eval "$(fd completion zsh)"（Bash 改用 bash）。');
   }
   if (command === 'sync') {
-    if (!(args.length === 2 && ['session', 'setup'].includes(type) || args.length === 3 && type === 'set' && name === 'up'))
-      throw new Error(`用法：${prefix} sync session；配置存储用 fd sync set up`);
+    const includeArchived = args.length === 3 && type === 'session' && name === '--archived';
+    if (!(includeArchived || args.length === 2 && ['session', 'setup'].includes(type) || args.length === 3 && type === 'set' && name === 'up'))
+      throw new Error(`用法：${prefix} sync session [--archived]；配置存储用 fd sync set up`);
     const sync = new TaskSync({ root: appRoot, client: isClaude ? 'claude' : 'codex', codexHome: path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')), claudeHome: claudeHome(), binary: codexBinary });
-    try { return await syncCommand(sync, type === 'session' ? 'session' : 'setup', ask, console.log); }
+    try { return await syncCommand(sync, type === 'session' ? 'session' : 'setup', ask, console.log, { includeArchived }); }
     finally { await sync.close(); }
+  }
+  if (command === 'reload') {
+    if (args.length !== 2) throw new Error(`用法：${prefix} reload <alias>`);
+    const { providers } = init(root);
+    if (!Object.hasOwn(providers, type)) throw new Error('未知别名');
+    const provider = providers[type];
+    if (provider.type !== 'account') throw new Error(`reload 仅支持订阅账号，修改 API 请用 ${prefix} edit ${type}`);
+    await login(provider.accountHome);
+    accountSignedIn(type, provider.accountHome, root);
+    return console.log(`已重新登录 ${type}`);
   }
   if (['enable', 'disable'].includes(command)) {
     if (args.length !== 2) throw new Error(`用法：${prefix} ${command} <alias>`);
@@ -163,17 +192,10 @@ async function main() {
       provider = { type, baseUrl, apiKey };
     } else {
       const accountHome = existing?.accountHome || path.join(root, 'accounts', randomUUID());
-      if (isClaude) {
-        const task = startClaudeLogin({ directory: accountHome });
-        try {
-          await task.ready;
-          if (task.url) { console.log(task.url); task.submit(await ask('Claude 官方页面中的授权码：')); }
-          if (!await task.completed) throw new Error(task.message);
-        } finally { task.cancel(); }
-      } else await login(accountHome);
+      await login(accountHome);
       provider = { type, accountHome };
     }
-    if (existing) editProvider(alias, { alias }, root); else addProvider(alias, provider, root);
+    if (existing) accountSignedIn(alias, existing.accountHome, root); else addProvider(alias, provider, root);
     if (isClaude) connectClaude();
     return console.log(`已添加 ${alias}；使用 ${prefix} ${alias} 切换${isClaude ? '；首次接入后重新打开 Claude Code' : ''}`);
   }
@@ -181,9 +203,18 @@ async function main() {
     if (args.length !== 1) throw new Error(`用法：${prefix} ls`);
     const state = init(root), order = providerOrder(state);
     if (!order.length) return console.log('尚未添加账号/API');
+    const usage = await listUsage(state, { root: appRoot, client: isClaude ? 'claude' : 'codex', binary: codexBinary });
+    const kinds = order.map(alias => {
+      const provider = state.providers[alias];
+      return provider.type + (provider.enabled === false ? ' [disabled]' : '');
+    });
+    const width = (values: string[]) => Math.max(...values.map(value => value.length));
+    const aliasWidth = width(order), kindWidth = width(kinds), indexWidth = String(order.length).length;
     for (const [index, alias] of order.entries()) {
       const provider = state.providers[alias];
-      console.log(`${index + 1}. ${alias === state.active ? '*' : ' '} ${alias}\t${provider.type}${provider.enabled === false ? ' [disabled]' : ''}${provider.type === 'api' ? '\t' + provider.baseUrl : ''}`);
+      const detail = provider.type === 'api' ? provider.baseUrl : usage[alias]?.status === 'signin' ? 'expired'
+        : `${remainingQuota(usage[alias]) ?? '--'}/100`;
+      console.log(`${String(index + 1).padStart(indexWidth)}. ${alias === state.active ? '*' : ' '} ${alias.padEnd(aliasWidth)}  ${kinds[index].padEnd(kindWidth)}  ${detail}`);
     }
     return;
   }

@@ -6,15 +6,19 @@ import { readState, providerOrder } from './store.js';
 
 export function candidates(words: string[], root: string, scoped = false) {
   if (!scoped && words.length > 1 && words[0] === 'cc') return candidates(words.slice(1), path.join(root, 'claude'), true);
-  let aliases: string[] = [];
-  try { aliases = providerOrder(readState(root)); } catch { /* Completion works before setup. */ }
   const prefix = words.at(-1) || '', before = words.slice(0, -1);
+  let aliases: string[] = [];
+  try {
+    const state = readState(root);
+    aliases = providerOrder(state).filter(alias => before[0] !== 'reload' || state.providers[alias]?.type === 'account');
+  } catch { /* Completion works before setup. */ }
   let options: string[] = [];
-  if (!before.length) options = ['add', 'edit', 'rm', 'ls', 'order', 'enable', 'disable', 'sync', ...(!scoped ? ['cc', 'completion', 'update', 'uninstall'] : []), 'help', '-h', '--help', ...aliases];
+  if (!before.length) options = ['add', 'edit', 'rm', 'ls', 'order', 'enable', 'disable', 'reload', 'sync', ...(!scoped ? ['cc', 'completion', 'update', 'uninstall'] : []), 'help', '-h', '--help', ...aliases];
   else if (before.length === 1 && before[0] === 'add') options = ['account', 'api'];
-  else if (before.length === 1 && ['edit', 'rm', 'enable', 'disable'].includes(before[0])) options = aliases;
+  else if (before.length === 1 && ['edit', 'rm', 'enable', 'disable', 'reload'].includes(before[0])) options = aliases;
   else if (before.length === 1 && before[0] === 'sync') options = ['session', 'set', 'setup'];
   else if (before.length === 2 && before[0] === 'sync' && before[1] === 'set') options = ['up'];
+  else if (before.length === 2 && before[0] === 'sync' && before[1] === 'session') options = ['--archived'];
   else if (!scoped && before.length === 1 && before[0] === 'completion') options = ['install', 'bash', 'zsh'];
   return options.filter(option => option.startsWith(prefix));
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SubscriptionUsage, normalizeUsage, normalizeClaudeUsage } from '../desktop/usage.js';
+import { SubscriptionUsage, normalizeUsage, normalizeClaudeUsage, listUsage, remainingQuota } from '../src/subscription-usage.js';
 import { planLabel, claudeSavedPlan, claudeProfilePlan } from '../src/plans.js';
 import { atomic } from '../src/store.js';
 
@@ -21,6 +21,87 @@ function setup(t, options = {}) {
   return { usage, state, accountHome };
 }
 const done = usage => Promise.all([...usage.entries.values()].map(entry => entry.pending));
+
+test('one quota value reflects the tightest reported window, including zero and monthly-only plans', () => {
+  const quota = data => remainingQuota({ status: 'ready', data });
+  assert.equal(quota(normalizeUsage(payload())), 20);
+  assert.equal(quota(normalizeClaudeUsage({ five_hour: { utilization: 13.7 }, seven_day: null })), 86);
+  assert.equal(quota({ monthly: { remaining: 94 } }), 94);
+  assert.equal(quota({ weekly: { remaining: 0 }, fiveHour: { remaining: 100 } }), 0);
+  assert.equal(quota({ credits: 100 }), null);
+  assert.equal(remainingQuota({ status: 'unavailable', data: normalizeUsage(payload()) }), null);
+});
+
+test('a slow provider cannot hide other quotas, and timeout, 403 and 429 never mean expired', { timeout: 3000 }, async t => {
+  const { usage, state } = setup(t);
+  for (const id of ['timeout', '403', '429', '401', 'disabled']) {
+    const accountHome = path.join(usage.root, id);
+    state.providers[id] = { type: 'account', accountHome, enabled: id !== 'disabled' };
+    atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'private', account_id: id } });
+  }
+  let aborted = false;
+  const calls = [];
+  const result = await listUsage(state, { root: usage.root, fetchImpl: async (_, { headers, signal }) => {
+    const id = headers['ChatGPT-Account-ID']; calls.push(id);
+    if (id === 'timeout') return new Promise(() => signal.addEventListener('abort', () => { aborted = true; }));
+    return id === 'account-fixture' ? Response.json(payload()) : new Response('private', { status: Number(id) });
+  } }, 100);
+  assert.equal(aborted, true); assert.ok(!calls.includes('disabled'));
+  for (const id of ['timeout', '403', '429', 'disabled']) {
+    assert.notEqual(result[id].status, 'signin'); assert.equal(remainingQuota(result[id]), null);
+  }
+  assert.equal(result['401'].status, 'signin'); assert.equal(remainingQuota(result.account), 20);
+  assert.doesNotMatch(JSON.stringify(result), /private|secret-fixture/);
+});
+
+test('a confirmed 401 survives a missing or failed refresh helper and does not start a device login', async t => {
+  let calls = 0, refreshes = 0;
+  const { usage, state, accountHome } = setup(t, {
+    fetchImpl: async () => { calls++; return new Response('', { status: 401 }); },
+    refreshAuth: async () => { refreshes++; throw new Error('private diagnostic'); },
+  });
+  assert.equal((await usage.refresh(state, 'account')).status, 'signin');
+  assert.equal(calls, 1); assert.equal(refreshes, 0);
+  atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'old', account_id: 'id', refresh_token: 'refresh' } });
+  assert.equal((await usage.refresh(state, 'account')).status, 'signin');
+  assert.equal(calls, 2); assert.equal(refreshes, 1);
+  usage.fetchImpl = async () => new Response('', { status: 503 });
+  assert.equal((await usage.refresh(state, 'account')).status, 'signin');
+  usage.fetchImpl = async () => Response.json(payload());
+  assert.equal((await usage.refresh(state, 'account')).status, 'ready');
+});
+
+test('an expired Claude login without profile access can still renew or report rejected authentication', async t => {
+  const { usage, state, accountHome } = setup(t);
+  for (const rejected of [true, false]) {
+    atomic(path.join(accountHome, 'oauth.json'), { accessToken: 'old', refreshToken: 'refresh', scopes: ['user:inference'], expiresAt: 1 });
+    const calls = [];
+    const list = await listUsage(state, { root: usage.root, client: 'claude', fetchImpl: async url => {
+      calls.push(url);
+      return rejected ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({ access_token: 'new', expires_in: 3600 });
+    } });
+    assert.deepEqual(calls, ['https://platform.claude.com/v1/oauth/token']);
+    assert.equal(list.account.status, rejected ? 'signin' : 'unavailable');
+  }
+});
+
+test('locally expired Codex login can renew before listing and a second rejection hides old limits', async t => {
+  let reject = false, renewals = 0;
+  const { usage, state, accountHome } = setup(t, {
+    fetchImpl: async () => reject ? new Response('', { status: 401 }) : Response.json(payload()),
+    refreshAuth: async () => {
+      renewals++;
+      atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'fresh', account_id: 'id', refresh_token: 'refresh' } });
+    },
+  });
+  const token = 'x.' + Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url') + '.x';
+  atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: token, account_id: 'id', refresh_token: 'refresh' } });
+  assert.equal((await usage.refresh(state, 'account')).status, 'ready');
+  assert.equal(renewals, 1);
+  reject = true;
+  const rejected = await usage.refresh(state, 'account');
+  assert.equal(renewals, 2); assert.equal(rejected.status, 'signin'); assert.equal(rejected.data, undefined);
+});
 
 test('Claude usage normalizes percentages and reset times without treating a spending cap as a balance', () => {
   const data = normalizeClaudeUsage({ ...claudeLimits, extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 1000 }, email: 'private' });
@@ -236,17 +317,19 @@ test('unauthorized quota requests refresh existing credentials once, without sta
     if (++calls === 1) return new Response('', { status: 401 });
     assert.equal(options.headers.authorization, 'Bearer refreshed'); return Response.json(payload());
   }, refreshAuth: async () => { refreshes++; atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'refreshed', account_id: 'account-fixture' } }); } });
+  atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'old', account_id: 'account-fixture', refresh_token: 'refresh' } });
   usage.snapshot(state); await done(usage);
   assert.equal(usage.snapshot(state).account.status, 'ready'); assert.equal(calls, 2); assert.equal(refreshes, 1);
 });
 test('background pause aborts quota and credential refresh, preserves cached data and resumes without duplicate requests', async t => {
   let calls = 0, hold = false, refreshSignal;
-  const { usage, state } = setup(t, { fetchImpl: async () => {
+  const { usage, state, accountHome } = setup(t, { fetchImpl: async () => {
     calls++; return hold ? new Response('', { status: 401 }) : Response.json(payload());
   }, refreshAuth: (_provider, signal) => {
     refreshSignal = signal;
     return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   } });
+  atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'old', account_id: 'account-fixture', refresh_token: 'refresh' } });
   usage.snapshot(state); await done(usage); hold = true;
   usage.snapshot(state, true); await new Promise(resolve => setImmediate(resolve));
   assert.ok(refreshSignal); usage.setPaused(true); await done(usage);

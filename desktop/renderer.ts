@@ -140,7 +140,7 @@ function quotaDisplay(provider: ProviderRow) {
   const box = node('div', null, 'quota');
   box.setAttribute('role', 'group');
   if (!data || !['fiveHour', 'weekly', 'monthly'].some(key => Object.hasOwn(data, key))) {
-    box.append(node('span', t(usage?.status === 'signin' ? 'loginNeeded' : usage?.status === 'unavailable' ? 'quotaUnavailable' : 'quotaLoading'), 'quota-message'));
+    box.append(node('span', t(usage?.status === 'unavailable' ? 'quotaUnavailable' : 'quotaLoading'), 'quota-message'));
   } else {
     const tooltip = node('span', null, 'quota-tooltip'); tooltip.hidden = true; tooltip.id = `quota-tip-${provider.alias}`; tooltip.setAttribute('role', 'tooltip');
     box.append(quotaRing(data, tooltip), tooltip);
@@ -186,19 +186,23 @@ function renderProviders() {
     handle.addEventListener('keydown', event => { if (!['ArrowUp','ArrowDown'].includes(event.key)) return; event.preventDefault(); const names = state.providers.map(item=>item.alias), next=index+(event.key==='ArrowUp'?-1:1); if(next<0 || next>=names.length)return; [names[index],names[next]]=[names[next],names[index]]; run('order',names).catch(()=>{}); });
     row.append(handle);
     const identity = node('div', null, 'identity');
-    const plan = provider.needsLogin && state.client === 'claude' ? null : provider.usage?.data?.plan || provider.plan, label = planLabel(plan, state.client);
+    const plan = provider.usage?.data?.plan || provider.plan, label = planLabel(plan, state.client);
     const detail = node('small', provider.type === 'account' ? label ? `${state.client === 'claude' ? 'Claude' : 'ChatGPT'} ${label}` : state.client === 'claude' ? t('claudePlanUnknown') : t('account') : provider.baseUrl);
     if (provider.type === 'account') detail.title = state.client === 'claude' ? t(label ? 'claudePlanCached' : 'claudePlanUnknownHelp') : label ? t(provider.usage?.data?.plan ? 'planLive' : 'planCached') : '';
     if (provider.plan && provider.usage?.data?.plan && provider.plan !== provider.usage.data.plan) detail.title = t('planMismatch', { cached: planLabel(provider.plan, state.client), live: label });
-    identity.append(node('strong', provider.alias), detail); row.append(identity);
-    if (provider.type === 'account' && provider.enabled !== false) {
+    identity.append(node('strong', provider.alias), provider.needsLogin ? node('small', t('loginExpired'), 'login-expired') : detail);
+    row.append(identity);
+    if (provider.needsLogin) {
+      const retry = button(t('signInAgain'), () => startLogin(provider.alias).catch(error => showError(error, 'dialog-error')), 'secondary reauthenticate');
+      retry.setAttribute('aria-label', `${t('signInAgain')} · ${provider.alias}`);
+      row.append(retry);
+    } else if (provider.type === 'account' && provider.enabled !== false) {
       row.append(quotaDisplay(provider));
+      if (state.client !== 'claude') {
+        const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('refresh'));
+        reset.title = t('resetQuota'); reset.setAttribute('aria-label', t('resetQuota')); row.append(reset);
+      }
     }
-    if (provider.type === 'account' && state.client !== 'claude' && provider.enabled !== false) {
-      const reset = button('', () => openResetCards(provider.alias), 'icon-button reset-quota'); reset.append(icon('refresh'));
-      reset.title = t('resetQuota'); reset.setAttribute('aria-label', t('resetQuota')); row.append(reset);
-    }
-    if (provider.needsLogin) row.append(button(t('signIn'), () => startLogin(provider.alias)));
     const select = button('', () => provider.active ? undefined : run('switch', provider.alias), 'icon-button select-provider');
     select.disabled = provider.enabled === false;
     select.append(icon(provider.active ? 'check' : 'switch')); select.setAttribute('aria-pressed', String(provider.active));
@@ -304,7 +308,7 @@ function refresh(nextState?: DesktopSnapshot) {
         void (async () => {
           if (state.client !== client) await run('client', client);
           if (state.login?.alias === alias && ['starting', 'pending'].includes(state.login.phase)) {
-            if (!$<HTMLDialogElement>('add-dialog').open) openProvider('account', alias);
+            if (!$<HTMLDialogElement>('add-dialog').open) openProvider('reload', alias);
             if (state.login.url && !(client === 'claude' && state.platform === 'win32')) await call('open-login');
           }
         })().catch(showError);
@@ -527,20 +531,23 @@ $('models-save').addEventListener('click', async () => {
   } catch (error) { catalogError = String(error.message || error).replace(/^Error invoking remote method '[^']+': Error: /, ''); renderProviderModels(); }
 });
 async function startLogin(alias) {
-  if (!$<HTMLDialogElement>('add-dialog').open) openProvider('account', alias);
-  const result = await run('login', alias);
-  if (result?.login?.url && !(state.client === 'claude' && state.platform === 'win32')) await call('open-login');
-  return result;
+  if (!$<HTMLDialogElement>('add-dialog').open) openProvider('reload', alias);
+  $<HTMLButtonElement>('save-provider').disabled = true;
+  try {
+    const result = await run('login', alias);
+    if (result?.login?.url && !(state.client === 'claude' && state.platform === 'win32')) await call('open-login');
+    return result;
+  } finally { renderLogin(); }
 }
-function dialogLogin() { return providerMode === 'account' && state.login?.alias === $<HTMLInputElement>('provider-alias').value.trim() ? state.login : null; }
+function dialogLogin() { return (providerMode === 'account' || providerMode === 'reload') && state.login?.alias === $<HTMLInputElement>('provider-alias').value.trim() ? state.login : null; }
 function renderLogin() {
   const login = dialogLogin(), pending = login && ['starting', 'pending'].includes(login.phase);
   $('login-status').hidden = !login;
-  $<HTMLInputElement>('provider-alias').disabled = !!pending;
+  $<HTMLInputElement>('provider-alias').disabled = !!pending || providerMode === 'reload';
   $<HTMLButtonElement>('save-provider').disabled = !!pending && !login.codeRequired;
   $('claude-code-field').hidden = !pending || !login.codeRequired;
   if (providerMode === 'import' && importLoading) $<HTMLButtonElement>('save-provider').disabled = true;
-  $('save-provider').textContent = t(providerMode === 'edit' ? 'saveChanges' : login?.phase === 'complete' ? 'done' : login?.codeRequired ? 'completeSignIn' : providerMode === 'api' ? 'addAPI' : providerMode === 'import' ? 'importAction' : 'addSubscription');
+  $('save-provider').textContent = t(providerMode === 'edit' ? 'saveChanges' : login?.phase === 'complete' ? 'done' : login?.codeRequired ? 'completeSignIn' : providerMode === 'reload' ? 'signInAgain' : providerMode === 'api' ? 'addAPI' : providerMode === 'import' ? 'importAction' : 'addSubscription');
   $('login-code').textContent = pending ? login.code || '' : '';
   $('open-login').hidden = !pending || !login.url;
   if (!login) return;
@@ -577,9 +584,8 @@ function providerType() {
   $('edit-key-help').hidden = providerMode !== 'edit';
   $('claude-mapping').hidden = !api || state.client !== 'claude' || providerMode !== 'edit';
   $('claude-choose-model').hidden = !editingProvider || editingProvider.type !== 'api';
-  $('account-help').textContent = t(imported ? 'importHelp' : 'subscriptionHelp');
-  $('provider-dialog-title').textContent = t(providerMode === 'edit' ? 'editProvider' : api ? 'addAPI' : imported ? 'importExisting' : 'addSubscription');
-  $('save-provider').textContent = t(api ? 'addAPI' : imported ? 'importAction' : 'addSubscription');
+  $('account-help').textContent = t(imported ? 'importHelp' : providerMode === 'reload' ? 'signInAgainHelp' : 'subscriptionHelp');
+  $('provider-dialog-title').textContent = t(providerMode === 'edit' ? 'editProvider' : api ? 'addAPI' : imported ? 'importExisting' : providerMode === 'reload' ? 'signInAgain' : 'addSubscription');
 }
 $('provider-form').addEventListener('submit', async event => {
   event.preventDefault(); $<HTMLButtonElement>('save-provider').disabled = true; $('dialog-error').hidden = true;

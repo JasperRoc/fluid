@@ -52,11 +52,16 @@ fd work
 | 删除 | `fd rm <alias>` | `fd cc rm <alias>` |
 | 停用 | `fd disable <alias>` | `fd cc disable <alias>` |
 | 启用 | `fd enable <alias>` | `fd cc enable <alias>` |
-| 查看 | `fd ls` | `fd cc ls` |
+| 查看登录状态和额度 | `fd ls` | `fd cc ls` |
+| 重新登录 | `fd reload <alias>` | `fd cc reload <alias>` |
 | 排序 | `fd order` | `fd cc order` |
-| 选择并同步会话 | `fd sync session` | `fd cc sync session` |
+| 选择并同步会话 | `fd sync session [--archived]` | `fd cc sync session [--archived]` |
 
-`order` 打开键盘排序界面，`ls` 显示优先级、停用状态及当前服务商。`fd sync set up` 配置共用的 SSH／WebDAV 会话存储。更新用 `fd update`，彻底卸载并恢复客户端设置用 `fd uninstall`，帮助用 `fd -h`、`fd --help` 或 `fd help`。
+`ls` 按优先级列出服务商，`*` 标记当前选择。订阅账号显示 5 小时、每周和每月额度中剩余比例最低的一项。例如 `42/100` 表示剩余 42%，`0/100` 表示额度用尽，`--/100` 表示暂时无法查询。已停用的服务商跳过在线查询。出现 `expired` 时，用 `reload` 加原别名进入官方登录流程，当前选择、优先级和设置保持不变。
+
+`order` 打开键盘排序界面。`fd sync set up` 配置共用的 SSH／WebDAV 会话存储。会话列表默认隐藏已归档会话，添加 `--archived` 即可显示。详见[会话同步](task-sync.zh-CN.md)。
+
+更新用 `fd update`，彻底卸载并恢复客户端设置用 `fd uninstall`，帮助用 `fd -h`。
 
 Linux 安装器会配置 Bash／Zsh 补全。安装后重新打开终端，输入 `fd ` 再按两次 Tab 查看命令；`fd cc `、`fd disable `、`fd sync set ` 会补全对应参数。补全缺失时运行 `fd completion install`；当前终端可执行 `eval "$(fd completion zsh)"` 加载（Bash 改用 `bash`）。若已安装同名文件搜索工具 `fd`，安装器会提示处理冲突，不会覆盖它。
 

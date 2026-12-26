@@ -60,6 +60,24 @@ test('authentication timeout stops child and preserves old credentials', async t
   assert.equal(children[0].child.killed, true);
   assert.equal(accountAuth(provider).tokens.access_token, 'old');
 });
+test('explicit sign-in retries immediately and receives a late device code only once', async t => {
+  const { provider, manager, children } = fixture(t, { promptWaitMs: 5 });
+  const failed = manager.start(provider);
+  children[0].child.emit('close', 1);
+  assert.equal((await failed.completed).success, false);
+  const prompts = [];
+  const retry = manager.start(provider, request => prompts.push(request));
+  assert.match(await retry.ready, /Starting/);
+  assert.equal(children.length, 2);
+  const { child, opts } = children[1];
+  child.stdout.write('https://auth.openai.com/codex/device\n');
+  child.stderr.write('TEST-1234\n'); child.stderr.write('private diagnostics');
+  assert.deepEqual(prompts, [{ code: 'TEST-1234', url: 'https://auth.openai.com/codex/device' }]);
+  manager.close();
+  assert.equal((await retry.completed).success, false);
+  assert.equal(fs.existsSync(opts.env.CODEX_HOME), false);
+  assert.equal(accountAuth(provider).tokens.access_token, 'old');
+});
 test('spawn failures do not expose child diagnostics', async t => {
   const { provider, manager, children } = fixture(t);
   const prompt = manager.prompt(provider);

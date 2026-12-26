@@ -20,8 +20,8 @@ const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 test('Desktop paths cover macOS, Windows variants, Linux and isolated test profiles', t => {
   const { directory } = fixture(t);
-  assert.equal(claudeDesktopPaths({ platform: 'darwin', home: '/users/person', env: {} }).normal, '/users/person/Library/Application Support/Claude');
-  assert.equal(claudeDesktopPaths({ platform: 'linux', env: { XDG_CONFIG_HOME: '/custom' } }).thirdParty, '/custom/Claude-3p');
+  assert.equal(claudeDesktopPaths({ platform: 'darwin', home: '/users/person', env: {} }).normal, path.join('/users/person', 'Library', 'Application Support', 'Claude'));
+  assert.equal(claudeDesktopPaths({ platform: 'linux', env: { XDG_CONFIG_HOME: '/custom' } }).thirdParty, path.join('/custom', 'Claude-3p'));
   fs.mkdirSync(path.join(directory, 'Claude Preview')); fs.mkdirSync(path.join(directory, 'Claude-3p Preview'));
   assert.equal(claudeDesktopPaths({ platform: 'win32', env: { LOCALAPPDATA: directory } }).thirdParty, path.join(directory, 'Claude-3p Preview'));
   assert.equal(claudeDesktopPaths({ platform: 'win32', env: { LOCALAPPDATA: directory } }).normal, path.join(directory, 'Claude'));

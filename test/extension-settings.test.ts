@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { parse } from 'smol-toml';
 import { McpSettings } from '../src/mcp-settings.js';
 import { SkillSettings } from '../src/skill-settings.js';
-import { codexSession } from '../src/sync-codex.js';
+import { codexSession } from '../src/codex-session.js';
 
 function fixture(t) {
   const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fluid-extensions-'));

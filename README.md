@@ -52,11 +52,16 @@ Upgrading an existing installation? Quit it normally first and keep a separate b
 | Remove | `fd rm <alias>` | `fd cc rm <alias>` |
 | Disable | `fd disable <alias>` | `fd cc disable <alias>` |
 | Enable | `fd enable <alias>` | `fd cc enable <alias>` |
-| List | `fd ls` | `fd cc ls` |
+| Check login and quota | `fd ls` | `fd cc ls` |
+| Sign in again | `fd reload <alias>` | `fd cc reload <alias>` |
 | Reorder | `fd order` | `fd cc order` |
-| Select and sync sessions | `fd sync session` | `fd cc sync session` |
+| Select and sync sessions | `fd sync session [--archived]` | `fd cc sync session [--archived]` |
 
-`order` opens a keyboard editor. `ls` shows priority, disabled providers and the selection. `fd sync set up` configures the shared SSH/WebDAV session storage. `fd update` updates; `fd uninstall` restores client settings and removes fluid; `fd -h`, `fd --help` and `fd help` show help.
+`ls` lists providers in priority order and marks the current one with `*`. For subscriptions, `42/100` means 42% remaining in the most restrictive reported window (five hours, week or month). `0/100` means exhausted and `--/100` means unavailable. Disabled providers skip online checks. When a row shows `expired`, use `reload` with its alias to sign in again through the official client. Your selection, priority and settings stay in place.
+
+`order` opens a keyboard editor. `fd sync set up` configures shared SSH/WebDAV storage. Session lists hide archived conversations unless you add `--archived`. See [session sync](docs/task-sync.md) for selection rules.
+
+Use `fd update` to update, `fd uninstall` to restore client settings and remove fluid, or `fd -h` for help.
 
 The Linux installer configures Bash/Zsh completion. Reopen the terminal after installation, then type `fd ` followed by Tab twice to list commands; `fd cc `, `fd disable ` and `fd sync set ` complete their own arguments. To repair completion, run `fd completion install`. Load it into the current terminal with `eval "$(fd completion zsh)"` (use `bash` for Bash). If you already use the file-search tool named `fd`, the installer asks you to resolve the name conflict rather than overwriting it.
 

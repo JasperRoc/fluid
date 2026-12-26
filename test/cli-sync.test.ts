@@ -39,28 +39,75 @@ test('CLI setup validates shared WebDAV storage using hidden credentials and pre
 test('CLI session selection uploads only chosen sessions and keeps Codex and Claude namespaces separate', async t => {
   const { config, objects } = await webdavFixture(t), { create } = fixture(t), sync = create('codex');
   await sync.configure(config);
-  await syncCommand(sync, 'session', async () => '2', () => {}, true);
+  await syncCommand(sync, 'session', async () => '2', () => {}, { interactive: true });
   assert.equal(sync.load().selected.one, undefined); assert.equal(sync.load().selected.two.enabled, true);
   assert.equal(sync.snapshot().tasks.find(task => task.id === 'two').status, 'synced');
   assert.equal([...objects.keys()].filter(name => /\/refs\//.test(name)).length, 1);
   const claude = create('claude');
-  await syncCommand(claude, 'session', async () => '1', () => {}, true);
+  await syncCommand(claude, 'session', async () => '1', () => {}, { interactive: true });
   assert.equal(claude.load().selected.one.enabled, true); assert.equal(claude.load().selected.two, undefined);
   assert.equal(sync.load().selected.two.enabled, true);
   assert.ok([...objects.keys()].some(name => /\/claude\/refs\//.test(name)));
   const original = fs.readFileSync(sync.file, 'utf8'), count = objects.size;
-  await assert.rejects(syncCommand(sync, 'session', async () => '0,99', () => {}, true), /有效会话编号/);
+  await assert.rejects(syncCommand(sync, 'session', async () => '0,99', () => {}, { interactive: true }), /有效会话编号/);
   assert.equal(fs.readFileSync(sync.file, 'utf8'), original); assert.equal(objects.size, count);
-  await syncCommand(sync, 'session', async () => '-', () => {}, true);
+  await syncCommand(sync, 'session', async () => '-', () => {}, { interactive: true });
   assert.equal(sync.load().selected.two.enabled, false); assert.equal(objects.size, count, 'pausing retains remote copies');
+});
+test('archive filtering never renumbers hidden selections into the visible list or pauses them', async t => {
+  const { config } = await webdavFixture(t), { create } = fixture(t);
+  for (const client of ['codex', 'claude']) {
+    const sync = create(client);
+    const [archived, current] = await sync.tasks.list();
+    archived.archived = true;
+    await sync.configure(config); await sync.list(); await sync.select({ id: archived.id, enabled: true });
+    const log = [];
+    await syncCommand(sync, 'session', async () => '1', line => log.push(line), { interactive: true });
+    assert.equal(sync.load().selected[archived.id].enabled, true);
+    assert.equal(sync.load().selected[current.id].enabled, true);
+    assert.match(log.join('\n'), /1\. \[ \] two/);
+    assert.doesNotMatch(log.join('\n'), /\bone\b/);
+    await syncCommand(sync, 'session', async () => '-', () => {}, { interactive: true });
+    assert.equal(sync.load().selected[archived.id].enabled, true);
+    assert.equal(sync.load().selected[current.id].enabled, false);
+    await syncCommand(sync, 'session', async () => '-', line => log.push(line), { interactive: true, includeArchived: true });
+    assert.match(log.join('\n'), /\[已归档\] one/);
+    assert.equal(sync.load().selected[archived.id].enabled, false);
+  }
 });
 test('noninteractive session sync retains selections and reports network failures as errors', async t => {
   const { config } = await webdavFixture(t), { create } = fixture(t), sync = create('codex');
   await sync.configure(config); await sync.list(); await sync.select({ id: 'one', enabled: true });
-  await syncCommand(sync, 'session', () => assert.fail('noninteractive prompt'), () => {}, false);
+  await syncCommand(sync, 'session', () => assert.fail('noninteractive prompt'), () => {}, { interactive: false });
   assert.equal(sync.load().selected.one.enabled, true); assert.equal(sync.load().selected.two, undefined);
   sync.fetch = async () => { throw new Error('fixture network unavailable'); };
-  await assert.rejects(syncCommand(sync, 'session', () => assert.fail('noninteractive prompt'), () => {}, false), /Unable to reach the sync server/);
+  await assert.rejects(syncCommand(sync, 'session', () => assert.fail('noninteractive prompt'), () => {}, { interactive: false }), /Unable to reach the sync server/);
+});
+test('fd cc sync session hides archived transcripts but keeps syncing selected ones', async t => {
+  const { config, objects } = await webdavFixture(t), { directory, create } = fixture(t);
+  const sync = create('claude'), claudeHome = path.join(directory, 'claude'), project = path.join(directory, 'project');
+  const folder = path.join(claudeHome, 'projects', claudeProjectKey(project)), id = randomUUID();
+  atomic(path.join(folder, id, 'archived.json'), { archived: true, at: '2026-12-03T00:00:00Z' });
+  const transcript = path.join(folder, id + '.jsonl');
+  const records = [
+    { type: 'user', message: { role: 'user', content: 'Archived fixture' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }], stop_reason: 'end_turn' } },
+  ];
+  fs.writeFileSync(transcript, records.map(record => JSON.stringify({ ...record, sessionId: id, cwd: project, uuid: randomUUID(), timestamp: '2026-12-01T00:00:00Z' })).join('\n') + '\n');
+  const old = new Date(Date.now() - 5000); fs.utimesSync(transcript, old, old);
+  await sync.configure(config);
+  sync.config.selected[id] = { enabled: true }; sync.save();
+  const run = (...args) => promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'cc', 'sync', 'session', ...args], {
+    env: { ...process.env, SWITCH_HOME: sync.root, CLAUDE_CONFIG_DIR: claudeHome }, timeout: 20000,
+  });
+  const hidden = await run();
+  assert.match(hidden.stdout, /fd cc sync session --archived/);
+  assert.doesNotMatch(hidden.stdout, /Archived fixture/);
+  assert.ok([...objects.keys()].some(name => /\/claude\/refs\//.test(name)));
+  const shown = await run('--archived');
+  assert.match(shown.stdout, /\[x\] \[已归档\] Archived fixture/);
+  assert.match(shown.stdout, /synced/);
+  assert.equal(sync.load().selected[id].enabled, true);
 });
 test('fd and fd cc sync session upload real transcript fixtures through the CLI', { skip: process.platform === 'win32' }, async t => {
   const { config, objects } = await webdavFixture(t), { directory, create } = fixture(t), sync = create('codex');

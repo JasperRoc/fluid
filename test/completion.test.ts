@@ -13,7 +13,7 @@ test('completion exposes only fd commands, client aliases and argument positions
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const alias of ['personal', 'relay']) addProvider(alias, { type: 'api', baseUrl: 'https://example.test', apiKey: 'SECRET' }, root);
   addProvider('claude-only', { type: 'api', baseUrl: 'https://example.test', apiKey: 'SECRET' }, path.join(root, 'claude'));
-  assert.deepEqual(candidates([''], root), ['add','edit','rm','ls','order','enable','disable','sync','cc','completion','update','uninstall','help','-h','--help','personal','relay']);
+  assert.deepEqual(candidates([''], root), ['add','edit','rm','ls','order','enable','disable','reload','sync','cc','completion','update','uninstall','help','-h','--help','personal','relay']);
   assert.deepEqual(candidates(['cc', 'rm', ''], root), ['claude-only']);
   assert.deepEqual(candidates(['rm', 're'], root), ['relay']);
   assert.deepEqual(candidates(['add', 'a'], root), ['account', 'api']);
@@ -27,10 +27,17 @@ test('completion exposes only fd commands, client aliases and argument positions
   for (const scope of [[], ['cc']]) {
     assert.deepEqual(candidates([...scope, 'sync', ''], root), ['session', 'set', 'setup']);
     assert.deepEqual(candidates([...scope, 'sync', 'set', ''], root), ['up']);
-    assert.deepEqual(candidates([...scope, 'sync', 'session', ''], root), []);
+    assert.deepEqual(candidates([...scope, 'sync', 'session', ''], root), ['--archived']);
+    assert.deepEqual(candidates([...scope, 'sync', 'session', '--archived', ''], root), []);
     assert.deepEqual(candidates([...scope, '-'], root), ['-h', '--help']);
   }
   assert.deepEqual(candidates(['completion', ''], root), ['install', 'bash', 'zsh']);
+  addProvider('home', { type: 'account', accountHome: root }, root);
+  addProvider('work', { type: 'account', accountHome: root }, path.join(root, 'claude'));
+  assert.deepEqual(candidates(['reload', ''], root), ['home']);
+  assert.deepEqual(candidates(['cc', 'reload', 'w'], root), ['work']);
+  assert.deepEqual(candidates(['cc', 'reload', 'h'], root), []);
+  assert.deepEqual(candidates(['cc', 'rel'], root), ['reload']);
 });
 test('completion installation preserves shell configuration and is idempotent', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "switch-shell-'"));

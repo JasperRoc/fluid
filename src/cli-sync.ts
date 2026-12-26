@@ -1,11 +1,12 @@
 import { TaskSync } from './task-sync.js';
 
 type Ask = (label: string, secret?: boolean) => Promise<string>;
+interface SyncOptions { interactive?: boolean; includeArchived?: boolean }
 const text = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
 
 // Reuse the desktop/service storage, encryption, locks and client namespaces.
 export async function syncCommand(sync: TaskSync, command: 'setup' | 'session', ask: Ask, log: (line: string) => void,
-  interactive = !!process.stdin.isTTY && !!process.stdout.isTTY) {
+  { interactive = !!process.stdin.isTTY && !!process.stdout.isTTY, includeArchived = false }: SyncOptions = {}) {
   if (sync.error) throw new Error(sync.error);
   if (command === 'setup') {
     const current = sync.snapshot();
@@ -23,10 +24,13 @@ export async function syncCommand(sync: TaskSync, command: 'setup' | 'session', 
   const config = sync.snapshot();
   if (!config.configured) throw new Error('尚未配置会话同步存储；请先运行 fd sync set up');
   if (!config.enabled) throw new Error('会话同步已暂停；运行 fd sync set up 重新启用');
-  const { tasks } = await sync.list();
-  for (const [index, task] of tasks.entries()) log(`${index + 1}. [${task.enabled ? 'x' : ' '}] ${text(task.title || task.id)} · ${task.id}`);
+  const list = await sync.list();
+  const tasks = list.tasks.filter(task => includeArchived || !task.archived);
+  const hidden = list.tasks.length - tasks.length;
+  if (hidden) log(`已隐藏 ${hidden} 个已归档会话，使用 ${sync.client === 'claude' ? 'fd cc' : 'fd'} sync session --archived 查看。`);
+  for (const [index, task] of tasks.entries()) log(`${index + 1}. [${task.enabled ? 'x' : ' '}] ${task.archived ? '[已归档] ' : ''}${text(task.title || task.id)} · ${task.id}`);
   if (interactive && tasks.length) {
-    const answer = await ask('输入要同步的会话编号（逗号分隔；留空保留选择，- 暂停全部本机会话）：');
+    const answer = await ask('输入要同步的会话编号（逗号分隔，留空保留选择，- 暂停列表中的会话）：');
     if (answer) {
       const numbers = answer === '-' ? [] : answer.split(/[,，\s]+/);
       if (numbers.some(number => !/^\d+$/.test(number) || Number(number) < 1 || Number(number) > tasks.length))
@@ -37,10 +41,12 @@ export async function syncCommand(sync: TaskSync, command: 'setup' | 'session', 
     }
   }
   const result = await sync.run();
-  for (const task of result.tasks.filter(task => task.enabled || task.remote))
+  for (const task of result.tasks.filter(task => (includeArchived || !task.archived) && (task.enabled || task.remote)))
     log(`${text(task.title || task.id)} · ${task.status || 'pending'}${task.message ? ' · ' + text(task.message) : ''}`);
   if (result.error) throw new Error(result.error);
-  if (result.tasks.some(task => task.enabled && ['error', 'conflict'].includes(task.status))) throw new Error('部分会话未同步成功，请检查上方错误或在桌面端处理冲突');
+  const failed = result.tasks.filter(task => task.enabled && ['error', 'conflict'].includes(task.status));
+  if (!includeArchived && failed.some(task => task.archived)) throw new Error('已归档会话同步失败，请加 --archived 查看详情或在桌面端处理冲突');
+  if (failed.length) throw new Error('部分会话未同步成功，请检查上方错误或在桌面端处理冲突');
   const waiting = result.tasks.some(task => task.enabled && task.status !== 'synced');
   log(`${sync.client === 'claude' ? 'Claude Code' : 'Codex'} ${waiting ? '本轮同步结束，部分会话仍在等待客户端释放' : '会话同步完成'}；未选择的本机会话不会上传。`);
 }

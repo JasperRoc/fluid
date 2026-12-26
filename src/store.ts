@@ -64,7 +64,7 @@ export interface CodexAuth {
 }
 
 export const home = () => path.resolve(process.env.SWITCH_HOME || path.join(os.homedir(), '.fluid'));
-const reserved = new Set(['add', 'edit', 'rm', 'ls', 'order', 'cc', 'enable', 'disable', 'sync', 'completion', 'update', 'uninstall', 'help']);
+const reserved = new Set(['add', 'edit', 'rm', 'ls', 'order', 'cc', 'enable', 'disable', 'reload', 'sync', 'completion', 'update', 'uninstall', 'help']);
 export function aliasName(value: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value) || reserved.has(value)) throw new Error('别名须为 1–64 位字母、数字、_、-，且不能是命令名');
   return value;
@@ -115,6 +115,15 @@ export function providerOrder(state: ProviderState) {
 }
 export function enabledProviders(state: ProviderState) {
   return providerOrder(state).filter(alias => state.providers[alias] && state.providers[alias].enabled !== false);
+}
+// A new login clears the gateway's rejection cooldown without changing the route or provider settings.
+export function accountSignedIn(alias: string, accountHome: string, root: string) {
+  return update(state => {
+    const provider = state.providers[alias];
+    if (provider?.type !== 'account' || provider.accountHome !== accountHome) throw new Error('The account changed during sign-in.');
+    state.generation = (state.generation || 0) + 1;
+    state.manualGeneration = (state.manualGeneration || 0) + 1;
+  }, root);
 }
 export function editProvider(alias: string, { alias: renamed = alias, baseUrl, apiKey, claudeModels, modelCatalog: models, modelContexts, enabled, expectedRevision }: ProviderEdit = {}, root = home()) {
   aliasName(renamed);

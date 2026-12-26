@@ -10,7 +10,7 @@ import yauzl from 'yauzl';
 import { parse } from 'smol-toml';
 import { extensionClients } from './mcp-settings.js';
 import { atomic, type Client } from './store.js';
-import { codexSession, type CodexConfigResult } from './sync-codex.js';
+import { codexSession, type CodexConfigResult } from './codex-session.js';
 import type { UpstreamFetch } from './network.js';
 import type { CodexExecutable } from './codex-binary.js';
 

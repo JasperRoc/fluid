@@ -69,7 +69,7 @@ async function main() {
   fs.mkdirSync(path.join(webview, 'src'));
   for (const name of ['claude-models.js', 'plans.js', 'sync-url.js']) fs.copyFileSync(path.join(build, 'src', name), path.join(webview, 'src', name));
   const runtimeSources = new Set(['worker.js', 'image-browser.js', 'account-images.js', 'native-images.js', 'web-image-page.js',
-    'controller.js', 'config.js', 'network.js', 'i18n.js', 'runtime.js', 'reset-credits.js', 'usage.js', 'import.js', 'uninstall.js',
+    'controller.js', 'config.js', 'network.js', 'i18n.js', 'runtime.js', 'reset-credits.js', 'import.js', 'uninstall.js',
     'updater.js', 'preferences-access.ps1']);
   copy(path.join(build, 'src'), path.join(worker, 'src'), file => fs.statSync(file).isDirectory() ||
     /\.(?:js|json|ps1)$/.test(file) && !['cli.js', 'setup.js', 'update.js', 'service-worker.js', 'order.js'].includes(path.basename(file)) &&

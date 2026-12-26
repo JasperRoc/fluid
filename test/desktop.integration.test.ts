@@ -84,7 +84,7 @@ test('task sync shows one active store and distinguishes pausing from removing s
   await page.click('#sync-guide');
   assert.deepEqual(await app.evaluate(() => globalThis.syncGuideURLs), ['https://github.com/JasperRoc/fluid/blob/main/docs/task-sync.md']);
   await page.click('#close-sync'); await page.click('#language-button'); await page.click('[data-language="zh-CN"]');
-  await page.click('#open-task-sync'); await page.locator('#sync-title').filter({ hasText: 'session跨设备同步' }).waitFor();
+  await page.click('#open-task-sync'); await page.locator('#sync-title').filter({ hasText: '跨设备会话同步' }).waitFor();
   await page.click('#sync-guide');
   assert.equal((await app.evaluate(() => globalThis.syncGuideURLs)).at(-1), 'https://github.com/JasperRoc/fluid/blob/main/docs/task-sync.zh-CN.md');
   await page.click('#sync-storage-tab');
@@ -150,6 +150,8 @@ test('task sync shows one active store and distinguishes pausing from removing s
   assert.equal(await message.isVisible(), true); assert.match(await message.textContent(), /Git 无法准备此项目/);
   assert.equal(await message.evaluate(element => getComputedStyle(element).whiteSpace), 'normal');
   const waiting = page.locator('.sync-task').filter({ hasText: 'Waiting task' });
+  assert.equal(await waiting.count(), 0);
+  await page.getByRole('switch', { name: '显示已归档' }).click();
   assert.equal(await waiting.locator('.sync-task-status').textContent(), '等待写入会话');
   assert.equal(await waiting.locator('.sync-task-archived').textContent(), '已归档');
   assert.match(await waiting.locator('.sync-task-message').textContent(), /EPERM.*自动重试/);

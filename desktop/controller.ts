@@ -1,18 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { init, aliasName, addProvider, editProvider, removeProvider, activate, readState, providerOrder, setOrder, baseURL, accountAuth, atomic, type Client, type Provider, type ProviderEdit } from '../src/store.js';
-import { createReauth, expired } from '../src/auth.js';
-import { codexModels, discoverModels, discoverClaudeModels } from '../src/catalog.js';
+import { init, aliasName, addProvider, editProvider, removeProvider, activate, readState, providerOrder, setOrder, baseURL, atomic, accountSignedIn, type Client, type Provider, type ProviderEdit } from '../src/store.js';
+import { createReauth } from '../src/auth.js';
+import { discoverModels, discoverClaudeModels } from '../src/catalog.js';
 import { claudeModelMapping } from '../src/claude-models.js';
 import { modelContexts as validateModelContexts, providerModels } from '../src/provider-models.js';
-import { claudeHome as defaultClaudeHome, claudeAuth, claudeExpired, existingClaudeAuth, startClaudeLogin, removeClaudeLogin, type ClaudeAuth } from '../src/claude-auth.js';
+import { claudeHome as defaultClaudeHome, existingClaudeAuth, startClaudeLogin, removeClaudeLogin, type ClaudeAuth } from '../src/claude-auth.js';
 import { randomUUID } from 'node:crypto';
 import { networkEnvironment } from '../src/network.js';
 import { detectSystemProxy, desktopNetworkSettings, proxyEnvironment } from './network.js';
 import { DesktopRuntime, protectDirectory, repairPreferencesAccess } from './runtime.js';
 import { existingProvider } from './import.js';
-import { SubscriptionUsage } from './usage.js';
-import { planLabel, claudeSavedPlan } from '../src/plans.js';
+import { SubscriptionUsage } from '../src/subscription-usage.js';
 import { codexContext, syncNativeCredentials } from './config.js';
 import { codexResetCredits } from './reset-credits.js';
 import { SessionSync } from '../src/task-sync.js';
@@ -85,7 +84,7 @@ export class DesktopController {
     this.login = null;
     this.reauth = createReauth({ binary, changed });
     this.runtime = new DesktopRuntime({ root, codexHome, claudeHome, claudeDesktop, port });
-    this.usage = new SubscriptionUsage({ root, changed, refreshAuth: (provider, signal) => codexModels({ binary, provider, signal }) });
+    this.usage = new SubscriptionUsage({ root, changed, binary });
     this.claudeUsage = new SubscriptionUsage({ root, client: 'claude', changed });
     this.preferencesFile = path.join(root, 'desktop.json');
     this.repairPreferences = repairPreferences;
@@ -139,10 +138,7 @@ export class DesktopController {
     const state = readState(this.providerRoot), provider = state.providers[aliasName(alias)];
     if (provider?.type !== 'account') throw new Error('Choose a subscription account.');
     const usage = this.client === 'claude' ? this.claudeUsage : this.usage;
-    await usage.entries.get(alias)?.pending;
-    usage.snapshot(state, alias);
-    await usage.entries.get(alias)?.pending;
-    const status = usage.snapshot(state)[alias]?.status;
+    const status = (await usage.refresh(state, alias))?.status;
     if (status !== 'ready') throw new Error(status === 'signin' ? 'Sign in again to refresh this account’s quota.' : 'Unable to refresh quota. Check the connection and account permissions, then retry.');
     return this.snapshot();
   }
@@ -164,11 +160,7 @@ export class DesktopController {
       const result = await operation;
       // Refresh both authoritative card details and quota after any outcome.
       const cards = await this.resetCards(alias).catch(() => null);
-      if (this.runtime.active) {
-        await this.usage.entries.get(alias)?.pending;
-        this.usage.snapshot(readState(this.root), alias);
-        await this.usage.entries.get(alias)?.pending;
-      }
+      if (this.runtime.active) await this.usage.refresh(readState(this.root), alias);
       return { ...result, cards };
     } finally { this.resetPending.delete(alias); }
   }
@@ -188,30 +180,13 @@ export class DesktopController {
     const client = this.client;
     if (includeUsage && client === 'codex' && this.runtime.clientEnabled('codex')) syncNativeCredentials(this.root, this.codexHome);
     const state = init(this.providerRoot);
-    const usage = this.runtime.clientEnabled(client) && includeUsage ? (client === 'claude' ? this.claudeUsage : this.usage).snapshot(state) : {};
+    const subscriptions = client === 'claude' ? this.claudeUsage : this.usage;
+    const usage = this.runtime.clientEnabled(client) && includeUsage ? subscriptions.snapshot(state) : subscriptions.cached(state);
     const hasImageAccount = client === 'codex' && Object.values(state.providers).some(provider => provider.enabled !== false && provider.type === 'account');
     const providers = providerOrder(state).map(alias => {
       const provider = state.providers[alias];
-      let needsLogin = false, plan: string | null = null;
-      if (provider.type === 'account') {
-        try {
-          if (client === 'claude') {
-            const auth = claudeAuth(provider);
-            needsLogin = usage[alias]?.status === 'signin' || claudeExpired(auth) && !auth.refreshToken;
-            plan = needsLogin ? null : usage[alias]?.data?.plan || claudeSavedPlan(auth);
-          } else needsLogin = expired(accountAuth(provider));
-        }
-        catch { needsLogin = true; }
-        if (client === 'codex') try {
-          const auth = accountAuth(provider);
-          for (const token of [auth.tokens.id_token, auth.tokens.access_token]) {
-            try {
-              const value = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())['https://api.openai.com/auth']?.chatgpt_plan_type;
-              if (planLabel(value)) { plan = value.toLowerCase(); break; }
-            } catch {}
-          }
-        } catch {}
-      }
+      const needsLogin = usage[alias]?.status === 'signin';
+      const plan = needsLogin ? null : usage[alias]?.savedPlan || null;
       return { alias, plan, enabled: provider.enabled !== false, type: provider.type, revision: provider.revision || 0, baseUrl: provider.baseUrl || '', active: alias === state.active, needsLogin, usage: usage[alias] || null,
         modelCatalog: provider.modelCatalog ?? null, modelContexts: provider.modelContexts ?? null,
         ...(client === 'claude' && provider.type === 'api' ? { claudeModels: provider.claudeModels || null } : {}) };
@@ -278,13 +253,18 @@ export class DesktopController {
   async startLogin(alias: string) {
     if (this.client === 'claude') return this.startClaudeSignIn(alias);
     aliasName(alias);
-    if (this.login && ['starting', 'pending'].includes(this.login.phase)) throw new Error('Finish the current sign-in first.');
+    if (this.login && ['starting', 'pending'].includes(this.login.phase)) {
+      if (this.login.alias !== alias) throw new Error('Finish the current sign-in first.');
+      return this.snapshot();
+    }
     const state = init(this.root), existing = state.providers[alias];
     if (existing && existing.type !== 'account') throw new Error('That alias belongs to an API provider.');
     const accountHome = existing?.accountHome || path.join(this.root, 'accounts', randomUUID());
-    fs.mkdirSync(accountHome, { recursive: true, mode: 0o700 });
-    const task = this.reauth.start({ accountHome });
     const login: DeviceSignIn = { alias, phase: 'starting', message: 'Preparing official device sign-in…' };
+    const task = this.reauth.start({ accountHome }, verification => {
+      Object.assign(login, verification);
+      this.changed();
+    });
     this.login = login;
     task.completed.then(result => {
       delete login.url; delete login.code;
@@ -292,23 +272,26 @@ export class DesktopController {
       if (!result.success) { login.phase = 'failed'; return; }
       try {
         if (!existing) addProvider(alias, { type: 'account', accountHome }, this.root);
+        else {
+          this.usage.invalidate(login.alias);
+          accountSignedIn(login.alias, accountHome, this.root);
+        }
         login.phase = 'complete';
         login.message = 'Signed in successfully.';
         this.runtime.syncTools();
-      } catch { login.phase = 'failed'; login.message = 'Sign-in completed, but that alias was added elsewhere. Use a different alias.'; }
+      } catch (error) { login.phase = 'failed'; login.message = error.message; }
     }).finally(this.changed);
     const message = await task.ready;
-    if (login.phase === 'starting') {
-      login.message = message; login.phase = 'pending';
-      login.url = message.match(/https:\/\/auth\.openai\.com\/codex\/device\b/)?.[0];
-      login.code = message.match(/\b[A-Z0-9]{4,6}-[A-Z0-9]{4,6}\b/)?.[0];
-    }
+    if (login.phase === 'starting') { login.message = message; login.phase = 'pending'; }
     this.changed();
     return this.snapshot();
   }
   async startClaudeSignIn(alias: string) {
     aliasName(alias);
-    if (this.claudeLogin && ['starting', 'pending'].includes(this.claudeLogin.phase)) return this.snapshot();
+    if (this.claudeLogin && ['starting', 'pending'].includes(this.claudeLogin.phase)) {
+      if (this.claudeLogin.alias !== alias) throw new Error('Finish the current sign-in first.');
+      return this.snapshot();
+    }
     const root = path.join(this.root, 'claude'), existing = init(root).providers[alias];
     if (existing && existing.type !== 'account') throw new Error('That alias belongs to an API provider.');
     const accountHome = existing?.accountHome || path.join(root, 'accounts', randomUUID());
@@ -317,8 +300,12 @@ export class DesktopController {
       if (!success) return;
       try {
         if (!existing) addProvider(login.alias, { type: 'account', accountHome }, root);
+        else {
+          this.claudeUsage.invalidate(login.alias);
+          accountSignedIn(login.alias, accountHome, root);
+        }
         this.runtime.syncClaude();
-      } catch { login.phase = 'failed'; login.message = 'That alias already exists.'; }
+      } catch (error) { login.phase = 'failed'; login.message = error.message; }
     }).finally(this.changed);
     await login.ready; this.changed(); return this.snapshot();
   }

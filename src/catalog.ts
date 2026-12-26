@@ -1,14 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createInterface } from 'node:readline';
+import { isolatedCodexSession } from './codex-session.js';
 import { createUpstreamFetch } from './network.js';
 import { accountAuth, atomic, providerOrder } from './store.js';
 import { claudeToken, claudeHeaders, claudeEndpoint } from './claude-auth.js';
 import { providerModels, type ModelEntry } from './provider-models.js';
-import { codexVersionNumber, installedCodexVersion, resolveCodexExecutable, codexExecutableForVersion, type CodexExecutable } from './codex-binary.js';
+import { codexVersionNumber, installedCodexVersion, codexExecutableForVersion, type CodexExecutable } from './codex-binary.js';
 import type { Provider, ProviderState } from './store.js';
 import type { UpstreamFetch } from './network.js';
 
@@ -169,78 +168,34 @@ async function enrichCodexModels(models: Model[], metadataImpl: () => Promise<Mo
   }).filter(codexTextModel).sort(compareCodexModels);
 }
 
+class CatalogResponseError extends Error {}
+
 // Read model metadata in an isolated app-server without creating a thread.
 export async function codexModels({ binary = process.env.SWITCH_CODEX_BIN || 'codex', provider, spawnImpl = spawn, timeoutMs = 12000, signal, includeHidden = false }: {
   binary?: CodexExecutable; provider?: Provider; spawnImpl?: typeof spawn; timeoutMs?: number; signal?: AbortSignal; includeHidden?: boolean;
 } = {}) {
-  signal?.throwIfAborted();
-  const executable = resolveCodexExecutable(binary);
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fluid-catalog-'));
-  let child, lines, timer, exit, originalAuth, onAbort;
-  try {
-    const account = provider?.type === 'account';
-    if (account) {
-      originalAuth = JSON.stringify(accountAuth(provider));
-      fs.writeFileSync(path.join(temp, 'auth.json'), originalAuth, { mode: 0o600 });
-    }
-    fs.writeFileSync(path.join(temp, 'config.toml'), 'cli_auth_credentials_store="file"\n' + (account ? '' : 'model_provider="catalog"\n[features]\napi_key_model_discovery=false\n[model_providers.catalog]\nname="Model catalog"\nbase_url="http://127.0.0.1:9/v1"\nwire_api="responses"\nrequires_openai_auth=false\n'), { mode: 0o600 });
-    const result = await new Promise<CodexModelRPC[]>((resolve, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal?.addEventListener('abort', onAbort, { once: true });
-      child = spawnImpl(executable, ['app-server'], { env: { ...process.env, CODEX_HOME: temp }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      exit = new Promise(done => child.once('close', done));
-      child.stderr.resume();
-      child.on('error', () => reject(new Error('无法读取模型目录，请检查 Codex CLI 或 SWITCH_CODEX_BIN')));
-      child.stdin.on('error', () => reject(new Error('Codex 模型目录连接中断')));
-      child.on('close', () => reject(new Error('Codex 模型目录进程提前退出')));
-      timer = setTimeout(() => reject(new Error('读取 Codex 模型目录超时')), timeoutMs);
-      let requestId = 1;
-      const models: CodexModelRPC[] = [];
-      const cursors = new Set();
-      const send = (method: string, params: object, id?: number) => child.stdin.write(JSON.stringify({ method, params, ...(id == null ? {} : { id }) }) + '\n');
-      const list = cursor => send('model/list', { limit: 100, includeHidden, cursor }, ++requestId);
-      lines = createInterface({ input: child.stdout });
-      lines.on('line', line => {
-        let message;
-        try { message = JSON.parse(line); } catch { return; }
-        if (message.id !== requestId) return;
-        if (message.error) return reject(new Error('Codex 不支持读取模型目录，请更新 Codex CLI'));
-        if (requestId === 1) { send('initialized', {}); list(null); return; }
-        if (!Array.isArray(message.result?.data)) return reject(new Error('Codex 返回了无效的模型目录'));
-        models.push(...message.result.data);
-        const cursor = message.result.nextCursor;
-        if (cursor) {
-          if (cursors.has(cursor) || models.length > 1000) return reject(new Error('Codex 模型目录分页异常'));
-          cursors.add(cursor); list(cursor);
-        } else resolve(models);
-      });
-      send('initialize', { clientInfo: { name: 'fluid_catalog', version: '1.0.0' } }, requestId);
-    });
+  return isolatedCodexSession({ clientName: 'fluid_catalog', binary, spawnImpl, timeoutMs, signal,
+    provider: provider?.type === 'account' ? provider : undefined }, async call => {
+    const result: CodexModelRPC[] = [], cursors = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const page = await call<{ data: CodexModelRPC[]; nextCursor?: string }>('model/list', { limit: 100, includeHidden, cursor });
+      if (!Array.isArray(page?.data)) throw new CatalogResponseError('Codex 返回了无效的模型目录');
+      result.push(...page.data);
+      cursor = page.nextCursor;
+      if (cursor && (cursors.has(cursor) || result.length > 1000)) throw new CatalogResponseError('Codex 模型目录分页异常');
+      if (cursor) cursors.add(cursor);
+    } while (cursor);
     return result.filter(model => (includeHidden || !model.hidden) && typeof model.model === 'string').map(model => ({
       id: model.model, label: model.displayName || model.model,
       efforts: (model.supportedReasoningEfforts || []).map(item => item.reasoningEffort).filter(effort => typeof effort === 'string'),
       defaultEffort: model.defaultReasoningEffort, ...(model.hidden ? { hidden: true } : {}),
     }));
-  } finally {
-    clearTimeout(timer);
-    if (onAbort) signal?.removeEventListener('abort', onAbort);
-    lines?.close();
-    if (child) {
-      child.stdin.end(); child.kill();
-      const force = setTimeout(() => child.kill('SIGKILL'), 1000);
-      await exit;
-      clearTimeout(force);
-    }
-    if (originalAuth && provider?.type === 'account') {
-      try {
-        const refreshed = accountAuth({ accountHome: temp });
-        // Preserve a token refresh without overwriting a concurrent sign-in.
-        if (JSON.stringify(accountAuth(provider)) === originalAuth && JSON.stringify(refreshed) !== originalAuth)
-          atomic(path.join(provider.accountHome, 'auth.json'), refreshed);
-      } catch { /* Removed providers and incomplete credentials are never restored. */ }
-    }
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+  }).catch(error => {
+    signal?.throwIfAborted();
+    if (error instanceof CatalogResponseError) throw error;
+    throw new Error('无法读取模型目录，请检查 Codex CLI 或 SWITCH_CODEX_BIN');
+  });
 }
 
 export async function discoverModels(provider: Provider, root: string, { fetchImpl, signal, clientVersion, binary = process.env.SWITCH_CODEX_BIN || 'codex', metadataImpl = version => clientCatalog(binary, version), enrich = true }: DiscoveryOptions = {}) {

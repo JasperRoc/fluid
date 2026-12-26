@@ -162,10 +162,14 @@ test('account deletion removes owned credential copies while retaining external 
 test('device codes are cleared on completion, including completion before ready resolves', async t => {
   for (const early of [false, true]) {
     const controller = setup(t);
-    let ready, complete;
-    controller.reauth = { start: () => ({ ready: new Promise(resolve => { ready = resolve; }), completed: new Promise(resolve => { complete = resolve; }) }) };
+    let ready, complete, verify;
+    controller.reauth = { start: (_, callback) => {
+      verify = callback;
+      return { ready: new Promise(resolve => { ready = resolve; }), completed: new Promise(resolve => { complete = resolve; }) };
+    } };
     const pending = controller.startLogin('subscription');
     const message = 'Open https://auth.openai.com/codex/device code TEST-1234';
+    verify({ url: 'https://auth.openai.com/codex/device', code: 'TEST-1234' });
     if (early) complete({ success: true, message: 'Authentication complete. Retry your request.' });
     ready(message); await pending;
     if (!early) {
@@ -179,7 +183,10 @@ test('device codes are cleared on completion, including completion before ready 
 });
 test('failed authentication clears the verification code and permits retry', async t => {
   const controller = setup(t); let complete;
-  controller.reauth = { start: () => ({ ready: Promise.resolve('https://auth.openai.com/codex/device TEST-1234'), completed: new Promise(resolve => { complete = resolve; }) }) };
+  controller.reauth = { start: (_, verify) => {
+    verify({ url: 'https://auth.openai.com/codex/device', code: 'TEST-1234' });
+    return { ready: Promise.resolve('Waiting'), completed: new Promise(resolve => { complete = resolve; }) };
+  } };
   await controller.startLogin('subscription'); complete({ success: false, message: 'Authentication cancelled.' }); await Promise.resolve();
   assert.equal(controller.snapshot().login.phase, 'failed'); assert.equal(controller.snapshot().login.code, undefined);
   await controller.startLogin('subscription'); assert.equal(controller.snapshot().login.phase, 'pending');
@@ -281,6 +288,32 @@ test('manual quota refresh queries the requested Claude account and rejects API 
   await assert.rejects(controller.refreshUsage('personal'), /Unable to refresh quota/);
   controller.claudeUsage.fetchImpl = async () => new Response('', { status: 401 });
   await assert.rejects(controller.refreshUsage('personal'), /Sign in again/);
+});
+
+test('Codex re-login uses the original alias after a server rejection and clears the cached failure', async t => {
+  const controller = setup(t), { root, usage } = controller;
+  controller.runtime.active = true; controller.runtime.syncTools = () => {};
+  t.after(() => usage.close());
+  const accountHome = path.join(root, 'accounts', 'personal');
+  atomic(path.join(accountHome, 'auth.json'), { tokens: { access_token: 'opaque', account_id: 'id' } });
+  addProvider('api', { type: 'api', baseUrl: 'https://example.test', apiKey: 'private' }, root);
+  addProvider('personal', { type: 'account', accountHome, revision: 4 }, root);
+  const original = readState(root);
+  usage.fetchImpl = async () => new Response('', { status: 401 });
+  await usage.refresh(original, 'personal');
+  assert.equal(controller.snapshot().providers[1].needsLogin, true);
+  assert.equal(controller.snapshot({ usage: false }).providers[1].needsLogin, true);
+  controller.reauth = { start: provider => {
+    assert.equal(provider.accountHome, accountHome);
+    return { ready: Promise.resolve('Done'), completed: Promise.resolve({ success: true }) };
+  } };
+  usage.fetchImpl = async () => Response.json({ plan_type: 'plus' });
+  await controller.startLogin('personal');
+  await usage.entries.get('personal').pending;
+  const row = controller.snapshot().providers[1], next = readState(root);
+  assert.equal(row.needsLogin, false); assert.equal(row.usage.status, 'ready');
+  assert.equal(next.active, original.active); assert.deepEqual(next.order, original.order);
+  assert.deepEqual(next.providers, original.providers); assert.equal(next.manualGeneration, 1);
 });
 
 test('an invalid Claude login displays reauthentication instead of its cached subscription tier',t=>{

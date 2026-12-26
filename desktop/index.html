@@ -84,7 +84,10 @@
             <button id="sync-now" class="icon-button" data-i18n-aria="syncNow"><svg aria-hidden="true"><use href="assets/ui.svg#cloud"/></svg></button>
           </div>
         </div>
-        <div class="sync-search-field"><svg aria-hidden="true"><use href="assets/ui.svg#search"/></svg><input id="sync-search" type="search" data-i18n-placeholder="syncSearch" data-i18n-aria="syncSearch"></div>
+        <div class="sync-filters">
+          <div class="sync-search-field"><svg aria-hidden="true"><use href="assets/ui.svg#search"/></svg><input id="sync-search" type="search" data-i18n-placeholder="syncSearch" data-i18n-aria="syncSearch"></div>
+          <label class="sync-archive-filter"><span id="sync-archive-label" data-i18n="syncShowArchived">Show archived</span><button id="sync-show-archived" class="route-switch" type="button" role="switch" aria-checked="false" aria-labelledby="sync-archive-label" aria-controls="sync-tasks"><span class="route-switch-thumb" aria-hidden="true"></span></button></label>
+        </div>
         <div id="sync-tasks"></div><div id="sync-empty" class="sync-empty" hidden><svg aria-hidden="true"><use href="assets/ui.svg#cloud"/></svg><p id="sync-empty-text" data-i18n="syncEmpty">No saved sessions.</p></div>
         <p class="sync-footnote help" data-i18n="syncTaskHelp">Uncheck to pause on this computer. Use the trash icon to remove a shared copy.</p>
       </section>

@@ -10,6 +10,8 @@
 
 The left rail selects Codex or Claude; its switch controls routing for that client. Drag a card’s grip to reorder fallbacks. Edit changes alias, URL and key; the toggle excludes a provider from routing without deleting it. / 左侧选择客户端并独立开启路由；拖动把手调整备用顺序，编辑按钮修改别名、地址与密钥，开关控制参与路由。
 
+If a subscription shows **Login expired**, click **Sign in again** on its card and sign in through the official client. Your alias, priority and routing settings stay in place. / 订阅账号显示「登录已过期」时，点击卡片上的「重新登录」，按官方提示完成认证。原别名、优先级和路由设置保持不变。
+
 ## What switches / 切换规则
 
 The next request uses your selection. Before output starts, explicit quota, expired authentication, unavailable model or image capability errors can try the next enabled provider. Transient network and overload errors follow the client’s retry policy. Accepted output and tool events are never replayed. Switching does not create a subscription or grant model access. / 后续请求使用所选服务商；明确的额度、认证、模型或图片能力错误可在输出前尝试备用方式。临时网络、过载错误沿用客户端重试；已接收的输出和工具事件不重放。

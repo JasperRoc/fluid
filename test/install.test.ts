@@ -61,7 +61,8 @@ test('systemd service has stable paths, restart policy, no shell, no secret', ()
   const unit = unitText('/home/user/a% b', 18345, '/opt/node/bin/node', '/opt/fluid space/src/daemon.js');
   assert.match(unit, /Restart=on-failure/);
   assert.match(unit, /WantedBy=default.target/);
-  assert.match(unit, /ExecStart="[^"\r\n]+\/bin\/fluid" --service\n/);
+  const gateway = path.join(path.sep, 'bin', 'fluid').replaceAll('\\', '\\\\');
+  assert.ok(unit.match(/^ExecStart="([^"\r\n]+)" --service$/m)?.[1].endsWith(gateway));
   assert.match(unit, /Environment="FLUID_NODE=\/opt\/node\/bin\/node"\n/);
   assert.match(unit, /Environment="FLUID_WORKER=\/opt\/fluid space\/src\/daemon.js"\n/);
   assert.match(unit, /a%% b/);

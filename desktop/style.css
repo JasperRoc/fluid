@@ -34,6 +34,10 @@ h2 { margin: 0 0 7px; font-size: 17px; font-weight: 650; letter-spacing: -.25px;
 .provider .identity { flex: 1; min-width: 0; }
 .provider strong { display: block; font-size: 13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .provider small { display: block; color: var(--muted); font-size: 10px; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider .login-expired { color:#a04027; font-weight:550; font-size:11px; }
+:root[data-theme="dark"] .provider .login-expired { color:#ffb69e; }
+.provider .login-expired::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; margin:0 5px 1px 0; background:currentColor; }
+.provider button.reauthenticate { white-space:nowrap; color:var(--ink); border-color:color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .provider .quota { position:relative; padding:4px; color:var(--muted); display:flex; align-items:center; gap:10px; }
 .quota-segment:focus-visible { outline:none; filter:drop-shadow(0 0 2px var(--accent)); }
 .quota-ring { width:32px; height:32px; flex-shrink:0; overflow:visible; }
@@ -282,6 +286,12 @@ button.sync-client-trigger {display:flex;align-items:center;justify-content:spac
 .sync-client-control .control-popover {top:calc(100% + 8px);width:174px;}
 .sync-client-control button:hover:not(:disabled),.sync-client-control button:active:not(:disabled) {transform:none;}
 .sync-client-control .control-popover button:hover,.sync-client-control .control-popover button:focus-visible {background:var(--notice);box-shadow:none;}
+.sync-filters {display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.sync-filters .sync-search-field {flex:1 1 160px;min-width:0;}
+.sync-archive-filter {display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;white-space:nowrap;margin:0;}
+.sync-archive-filter .route-switch {width:34px;height:21px;padding:2px;}
+.sync-archive-filter .route-switch-thumb {width:15px;height:15px;}
+.sync-archive-filter .route-switch[aria-checked="true"] .route-switch-thumb {transform:translateX(13px);}
 .sync-search-field {display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:12px;background:var(--field);padding:0 11px;}
 .sync-search-field > svg {width:16px;height:16px;fill:none;stroke:var(--muted);stroke-width:1.7;flex-shrink:0;}
 #sync-search {margin:0;padding:11px 0;border:0;background:transparent;box-shadow:none;}

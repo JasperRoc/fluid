@@ -8,6 +8,8 @@
 2. Configure the same storage and encryption passphrase on both computers.
 3. Choose **Codex** or **Claude Code**, then select sessions. fluid restores projects automatically; wait for **Synced**, then open the conversation in its client.
 
+Each time you open the list, it shows unarchived sessions by default. Turn on **Show archived** next to the search field to browse and search locally archived conversations. Hiding a selected session keeps it in background sync.
+
 ## SSH: use your existing server
 
 First verify your connection in a terminal:
@@ -46,8 +48,9 @@ Run `fd sync set up` to configure SSH/WebDAV interactively. Credentials and the 
 
 - `fd sync session` lists Codex sessions, accepts the session numbers to synchronize, and runs a sync immediately.
 - `fd cc sync session` does the same for Claude Code. Each client keeps its own selections.
+- Add `--archived` to include archived sessions, for example `fd cc sync session --archived`.
 
-Separate numbers with commas, leave the answer blank to keep the current selection, or enter `-` to pause all local sessions while retaining their remote copies. Noninteractive runs use saved selections and synchronize once; they do not select all local sessions. Shared remote sessions restore according to the existing sync rules. Resolve conflicts in the desktop app. After the command exits, the running Fluid service handles periodic background sync.
+Separate numbers with commas, leave the answer blank to keep the current selection, or enter `-` to pause only the listed sessions while retaining their remote copies. Hidden archived sessions keep their previous selections. Noninteractive runs use saved selections and synchronize once. Shared remote sessions restore according to the existing sync rules. Resolve conflicts in the desktop app. After the command exits, the running Fluid service handles periodic background sync.
 
 ## Limits & fixes
 

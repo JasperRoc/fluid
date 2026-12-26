@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 import { atomic, type Client } from './store.js';
-import { codexSession, type CodexConfigResult } from './sync-codex.js';
+import { codexSession, type CodexConfigResult } from './codex-session.js';
 import type { CodexExecutable } from './codex-binary.js';
 
 export const extensionClients: readonly Client[] = ['codex', 'claude'];

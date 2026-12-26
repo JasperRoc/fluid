@@ -12,6 +12,7 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
   let data: DesktopResult<'sync-state'>, timer: ReturnType<typeof setTimeout>;
   let busy = false, signature = '', actionError = '';
   let savedURL = '';
+  const archiveToggle = $('sync-show-archived'), search = $<HTMLInputElement>('sync-search');
   const clientButton = $<HTMLButtonElement>('sync-client'), clientMenu = $('sync-client-menu');
   const clientOptions = [...clientMenu.querySelectorAll<HTMLButtonElement>('[data-sync-client]')];
   function closeClientMenu(restoreFocus = false) {
@@ -72,7 +73,7 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
     for (const option of clientOptions) option.setAttribute('aria-checked', String(option.dataset.syncClient === next.client));
     backend();
     for (const [id, key] of [['sync-refresh', 'syncRefresh'], ['sync-now', 'syncNow']]) $(id).title = t(key);
-    const state = JSON.stringify([next, language(), $<HTMLInputElement>('sync-search').value]); if (state === signature) return; signature = state;
+    const state = JSON.stringify([next, language()]); if (state === signature) return; signature = state;
     const storage = next.kind === 'ssh' ? t('syncSSH') : 'WebDAV';
     const status = next.legacyStorage ? 'syncLegacyStorage' : !next.configured ? 'syncSetup' :
       next.phase === 'syncing' ? 'syncWorking' : next.phase === 'error' ? 'syncFailed' : next.enabled ? 'syncReady' : 'syncDisabled';
@@ -81,8 +82,19 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
     $('sync-status').parentElement.dataset.phase = next.phase;
     if (actionError || next.error) error(actionError || next.error); else $('sync-error').hidden = true;
     $<HTMLButtonElement>('sync-now').disabled = !next.enabled || busy;
-    const list = $('sync-tasks'), fragment = document.createDocumentFragment(), query = $<HTMLInputElement>('sync-search').value.toLowerCase();
-    for (const task of next.tasks.filter(task => `${task.title} ${task.cwd || ''}`.toLowerCase().includes(query))) {
+    renderList();
+  }
+  // Typing and toggling are local to the list. They never write sync selections.
+  function renderList() {
+    if (!data) return;
+    const next = data, storage = next.kind === 'ssh' ? t('syncSSH') : 'WebDAV';
+    const showArchived = archiveToggle.getAttribute('aria-checked') === 'true';
+    const query = search.value.trim().toLowerCase();
+    const list = $('sync-tasks'), fragment = document.createDocumentFragment();
+    let hiddenMatches = false;
+    for (const task of next.tasks) {
+      if (query && !`${task.title} ${task.cwd || ''}`.toLowerCase().includes(query)) continue;
+      if (task.archived && !showArchived) { hiddenMatches = true; continue; }
       const row = document.createElement('div'); row.className = 'sync-task';
       const check = document.createElement('button'); check.type = 'button'; check.className = 'sync-task-toggle'; check.setAttribute('role', 'checkbox'); check.setAttribute('aria-checked', String(!!task.enabled)); check.append(icon('check'));
       check.setAttribute('aria-label', t(task.enabled ? 'syncPauseTask' : 'syncSelectTask', { title: task.title })); check.disabled = !next.configured || busy;
@@ -129,7 +141,7 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
       fragment.append(row);
     }
     list.replaceChildren(fragment); $('sync-empty').hidden = !!list.childElementCount;
-    $('sync-empty-text').textContent = t(query ? 'syncNoMatches' : 'syncEmpty');
+    $('sync-empty-text').textContent = t(hiddenMatches ? 'syncArchivedOnly' : query ? 'syncNoMatches' : 'syncEmpty');
   }
   async function action<A extends SyncAction>(name: A, ...args: DesktopArgs<A>) {
     if (busy) return false;
@@ -170,6 +182,7 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
     $('sync-page').hidden = true; $('settings-overview').hidden = false; $('settings-page').scrollTop = 0; clearTimeout(timer);
   }
   $('open-task-sync').addEventListener('click', async () => {
+    archiveToggle.setAttribute('aria-checked', 'false'); search.value = '';
     $('settings-overview').hidden = true; $('sync-page').hidden = false; $('sync-error').hidden = true; actionError = ''; signature = '';
     try {
       const next = await call('sync-state');
@@ -222,7 +235,7 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
   for (const option of clientOptions) option.addEventListener('click', () => {
     closeClientMenu(true);
     if (option.dataset.syncClient === clientButton.value) return;
-    $<HTMLInputElement>('sync-search').value = '';
+    search.value = '';
     action('sync-client', option.dataset.syncClient as 'codex' | 'claude');
   });
   for (const event of ['click', 'focusin']) document.addEventListener(event, event => {
@@ -230,7 +243,11 @@ export function taskSyncUI({ call, language }: { call: DesktopBridge['call']; la
   });
   $('sync-refresh').addEventListener('click', () => action('sync-tasks'));
   $('sync-now').addEventListener('click', () => action('sync-now'));
-  $('sync-search').addEventListener('input', () => { if (data) render(data); });
+  search.addEventListener('input', renderList);
+  archiveToggle.addEventListener('click', () => {
+    archiveToggle.setAttribute('aria-checked', String(archiveToggle.getAttribute('aria-checked') !== 'true'));
+    renderList();
+  });
   $('close-sync').addEventListener('click', close);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && visible()) poll(); else clearTimeout(timer); });
   return { close, render: () => { if (data && visible()) render(data); } };

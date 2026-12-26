@@ -10,7 +10,8 @@ import { promisify } from 'node:util';
 import { parse } from 'smol-toml';
 import { checkpoint, expandContext } from './compaction.js';
 import { digest, maxPackage, syncID } from './sync-storage.js';
-import { resolveCodexExecutable, type CodexExecutable } from './codex-binary.js';
+import type { CodexExecutable } from './codex-binary.js';
+import { codexSession, type CodexConfigResult } from './codex-session.js';
 
 export interface CodexTask {
   id: string; title: string; cwd: string; path: string; provider?: string; updatedAt: number; archived: boolean;
@@ -27,12 +28,7 @@ export interface SessionHistory {
 interface CachedHistory {
   size: number; mtime: number; ctime: number; root: string; history: SessionHistory;
 }
-type CodexRpc = <Result = unknown>(method: string, params: object) => Promise<Result>;
 type WriteHistory<T> = (signal?: AbortSignal) => T | Promise<T>;
-export interface CodexConfigResult {
-  config: { sqlite_home?: string };
-  layers?: { name: { type: string; profile?: string }; version: string }[];
-}
 
 const fluidProvider = 'fluid';
 const execute = promisify(execFile);
@@ -98,31 +94,6 @@ function invalidWorkspaceRoots(value) {
   return Object.entries(value).some(([key, item]) => ['runtime_workspace_roots', 'runtimeWorkspaceRoots'].includes(key) && Array.isArray(item)
     ? item.some(root => typeof root !== 'string' || (process.platform === 'win32' ? !/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(root) : !path.isAbsolute(root)))
     : invalidWorkspaceRoots(item));
-}
-export async function codexSession<T>({ binary, codexHome, signal }: { binary: CodexExecutable; codexHome: string; signal?: AbortSignal }, operation: (call: CodexRpc) => T | Promise<T>): Promise<T> {
-  signal?.throwIfAborted();
-  const child = spawn(resolveCodexExecutable(binary), ['app-server', '--stdio'], { env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const ended = once(child, 'close').catch(() => {}), pending = new Map(); let id = 0;
-  const failure = () => { for (const item of pending.values()) item.reject(new Error('Codex task metadata is unavailable. Check the installed Codex version.')); pending.clear(); };
-  child.stderr.resume(); child.on('error', failure); child.on('close', failure); child.stdin.on('error', failure);
-  const lines = createInterface({ input: child.stdout });
-  lines.on('line', line => {
-    let message; try { message = JSON.parse(line); } catch { return; }
-    const entry = pending.get(message.id); if (!entry) return;
-    pending.delete(message.id); message.error ? entry.reject(Object.assign(new Error(`Codex could not load this task (${entry.method}). Check its provider and history compatibility.`), { cause: message.error })) : entry.resolve(message.result);
-  });
-  const abort = () => { failure(); child.kill(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, 30000);
-  const call: CodexRpc = (method, params) => new Promise((resolve, reject) => { const n = ++id; pending.set(n, { resolve, reject, method }); child.stdin.write(JSON.stringify({ id: n, method, params }) + '\n'); });
-  try {
-    await call('initialize', { clientInfo: { name: 'fluid_sync', version: '1.0.0' }, capabilities: { experimentalApi: true } });
-    child.stdin.write('{"method":"initialized"}\n');
-    return await operation(call);
-  } finally {
-    clearTimeout(timer); signal?.removeEventListener('abort', abort); lines.close(); child.stdin.end(); child.kill();
-    const force = setTimeout(() => child.kill('SIGKILL'), 1000); await ended; clearTimeout(force);
-  }
 }
 function writerBusy() {
   return Object.assign(new Error('This task is open in Codex. Its incoming revision will be applied when Codex releases it.'), { code: 'SYNC_BUSY' });
