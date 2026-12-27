@@ -5,7 +5,7 @@ import { compareVersions, nativeVersion, parseVersion } from '../src/version.js'
 test('numeric versions have no fixed component count and do not lose integer precision', () => {
   for (const [left, right] of [
     ['0.1.2.2', '0.1.2.1'], ['0.1.2.10', '0.1.2.9'], ['0.1.2.2.1', '0.1.2.2'],
-    ['0.1.2.2.0.1', '0.1.2.2.0.0.99'], ['0.1.3', '0.1.2.999'],
+    ['0.1.2.2.0.1', '0.1.2.2.0.0.99'], ['0.1.2.3', '0.1.2.2.3'], ['0.1.3', '0.1.2.999'],
     ['9007199254740993.0', '9007199254740992.0'],
   ]) {
     assert.equal(compareVersions(left, right), 1, `${left} > ${right}`);
